@@ -37,27 +37,49 @@ class Valhalla(private val baseUrl: String) {
     }
 
     /** Tempo de viagem (segundos) entre cada par de pontos. Pede em blocos para respeitar os limites do servidor. */
-    suspend fun timeMatrix(points: List<LatLon>, block: Int = 25): Array<DoubleArray> {
+    /**
+     * O servidor público aceita no máximo 100 pares por consulta, então pede em blocos de 10×10.
+     * Devolve a matriz e quantos blocos falharam (esses usam estimativa em linha reta).
+     */
+    suspend fun timeMatrix(
+        points: List<LatLon>,
+        block: Int = 10,
+        onProgress: (Int, Int) -> Unit = { _, _ -> },
+    ): Pair<Array<DoubleArray>, Int> {
         val n = points.size
-        val m = Array(n) { DoubleArray(n) }
+        val m = Array(n) { DoubleArray(n) { Double.NaN } }
+        val blocks = ((n + block - 1) / block).let { it * it }
+        var done = 0
+        var failed = 0
         for (s0 in 0 until n step block) {
             for (t0 in 0 until n step block) {
+                onProgress(++done, blocks)
                 val sources = points.subList(s0, minOf(n, s0 + block))
                 val targets = points.subList(t0, minOf(n, t0 + block))
                 val body = JSONObject()
                     .put("sources", toJson(sources))
                     .put("targets", toJson(targets))
                     .put("costing", "auto")
-                val resp = JSONObject(Http.postJson("$baseUrl/sources_to_targets", body.toString()))
-                val rows = resp.getJSONArray("sources_to_targets")
-                for (i in 0 until rows.length()) {
-                    val row = rows.getJSONArray(i)
-                    for (j in 0 until row.length()) {
-                        val cell = row.getJSONObject(j)
-                        val t = if (cell.isNull("time")) Double.NaN else cell.getDouble("time")
-                        m[s0 + i][t0 + j] = t
+                var ok = false
+                for (attempt in 1..3) {
+                    try {
+                        val resp = JSONObject(Http.postJson("$baseUrl/sources_to_targets", body.toString()))
+                        val rows = resp.getJSONArray("sources_to_targets")
+                        for (i in 0 until rows.length()) {
+                            val row = rows.getJSONArray(i)
+                            for (j in 0 until row.length()) {
+                                val cell = row.getJSONObject(j)
+                                m[s0 + i][t0 + j] = if (cell.isNull("time")) Double.NaN else cell.getDouble("time")
+                            }
+                        }
+                        ok = true
+                        break
+                    } catch (e: Exception) {
+                        kotlinx.coroutines.delay(1500L * attempt)
                     }
                 }
+                if (!ok) failed++
+                kotlinx.coroutines.delay(250)
             }
         }
         // Pares sem rota encontrada: estimativa pela distância em linha reta.
@@ -65,7 +87,7 @@ class Valhalla(private val baseUrl: String) {
             if (i == j) m[i][j] = 0.0
             else if (m[i][j].isNaN()) m[i][j] = Optimizer.straightLineTime(points[i], points[j])
         }
-        return m
+        return m to failed
     }
 
     private fun toJson(points: List<LatLon>) = JSONArray().apply {

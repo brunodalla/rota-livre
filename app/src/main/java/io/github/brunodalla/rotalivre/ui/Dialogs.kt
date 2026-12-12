@@ -108,7 +108,8 @@ fun EditStopDialog(vm: AppViewModel, stop: Stop) {
                     GeoPrecision.MANUAL -> "Local no mapa: marcado por você."
                     GeoPrecision.NONE -> "Local no mapa: não encontrado."
                 }
-                Text(status, color = if (stop.precision == GeoPrecision.EXACT || stop.precision == GeoPrecision.MANUAL) Color.DarkGray else Amber)
+                val src = if (stop.source.isNotBlank() && stop.precision != GeoPrecision.NONE) " (fonte: ${stop.source})" else ""
+                Text(status + src, color = if (stop.precision == GeoPrecision.EXACT || stop.precision == GeoPrecision.MANUAL) Color.DarkGray else Amber)
                 OutlinedButton(onClick = { vm.saveEdit(edited(), regeocode = false); vm.beginPickLocation(stop.id) }, modifier = Modifier.fillMaxWidth()) {
                     Text("Marcar o local no mapa")
                 }

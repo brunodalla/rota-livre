@@ -8,6 +8,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -65,7 +68,7 @@ fun AppRoot(vm: AppViewModel) {
 @Composable
 private fun SimpleTopBar(title: String, onBack: () -> Unit) {
     Surface(color = Yellow) {
-        Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().statusBarsPadding().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Voltar", tint = Ink) }
             Text(title, fontWeight = FontWeight.Bold, fontSize = 19.sp, color = Ink)
         }
@@ -88,7 +91,7 @@ fun MapScreen(vm: AppViewModel) {
         }
         Text(
             "Verde: localizada · Amarelo: aproximada · Cinza: entregue. Toque numa parada para editar.",
-            fontSize = 12.sp, color = Color.DarkGray, modifier = Modifier.padding(10.dp),
+            fontSize = 12.sp, color = Color.DarkGray, modifier = Modifier.navigationBarsPadding().padding(10.dp),
         )
     }
 }
@@ -114,7 +117,7 @@ fun PickLocationScreen(vm: AppViewModel) {
                 onMapClick = { picked = it },
             )
         }
-        Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { vm.cancelPick() }, modifier = Modifier.weight(1f)) { Text("Cancelar") }
             Button(onClick = { picked?.let { vm.confirmPickedLocation(it) } }, enabled = picked != null, modifier = Modifier.weight(1f)) {
                 Text("Confirmar local")
@@ -134,7 +137,7 @@ fun SettingsScreen(vm: AppViewModel) {
 
     Column(Modifier.fillMaxSize()) {
         SimpleTopBar("Configurações") { vm.screen = Screen.LIST }
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.imePadding().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Voz nas manobras", Modifier.weight(1f), fontSize = 16.sp)
                 Switch(checked = voice, onCheckedChange = { voice = it })

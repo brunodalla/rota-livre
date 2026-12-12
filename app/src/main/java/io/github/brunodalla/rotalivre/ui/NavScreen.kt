@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -65,7 +67,12 @@ fun NavScreen(vm: AppViewModel) {
     DisposableEffect(Unit) {
         val window = (context as? Activity)?.window
         window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+        val bars = window?.let { androidx.core.view.WindowCompat.getInsetsController(it, it.decorView) }
+        bars?.isAppearanceLightStatusBars = false // ícones brancos sobre a faixa verde
+        onDispose {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            bars?.isAppearanceLightStatusBars = true
+        }
     }
     var recenter by remember { mutableIntStateOf(0) }
     val stop = vm.navStop
@@ -78,12 +85,13 @@ fun NavScreen(vm: AppViewModel) {
             nextStopId = vm.navStopId,
             routeShape = vm.navRoute?.shape,
             following = true,
+            followLocation = vm.location,
             recenterKey = recenter,
         )
 
         // Faixa de manobra
         Surface(color = DarkGreen, modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter)) {
-            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.statusBarsPadding().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                 val m = u?.maneuver
                 Icon(maneuverIcon(m?.type ?: 8), null, tint = Color.White, modifier = Modifier.size(52.dp))
                 Spacer(Modifier.width(12.dp))
@@ -114,7 +122,7 @@ fun NavScreen(vm: AppViewModel) {
                 shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
                 modifier = Modifier.fillMaxWidth().align(Alignment.BottomCenter),
             ) {
-                Column(Modifier.padding(16.dp)) {
+                Column(Modifier.navigationBarsPadding().padding(16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         NumberBadge(stop.labels.joinToString(" · "), big = true, color = if (arrived) Color(0xFFE53935) else Green)
                         Spacer(Modifier.width(14.dp))

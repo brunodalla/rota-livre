@@ -60,6 +60,7 @@ fun RouteMap(
     nextStopId: String?,
     routeShape: List<LatLon>?,
     following: Boolean,
+    followLocation: android.location.Location? = null,
     recenterKey: Int = 0,
     pickedPoint: LatLon? = null,
     onMapClick: ((LatLon) -> Unit)? = null,
@@ -74,6 +75,7 @@ fun RouteMap(
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
     var style by remember { mutableStateOf<Style?>(null) }
     var didFit by remember { mutableStateOf(false) }
+    var followPaused by remember { mutableStateOf(false) }
     val clickHandler by rememberUpdatedState(onMapClick)
     val stopClickHandler by rememberUpdatedState(onStopClick)
 
@@ -109,6 +111,12 @@ fun RouteMap(
                 enableLocation(context, m, s)
                 style = s
             }
+            // Se você arrastar o mapa, ele para de seguir até tocar em "centralizar"
+            m.addOnMoveListener(object : MapLibreMap.OnMoveListener {
+                override fun onMoveBegin(detector: org.maplibre.android.gestures.MoveGestureDetector) { followPaused = true }
+                override fun onMove(detector: org.maplibre.android.gestures.MoveGestureDetector) {}
+                override fun onMoveEnd(detector: org.maplibre.android.gestures.MoveGestureDetector) {}
+            })
             m.addOnMapClickListener { latLng ->
                 val screenPoint = m.projection.toScreenLocation(latLng)
                 val hits = m.queryRenderedFeatures(screenPoint, "paradas-circulo")
@@ -174,31 +182,37 @@ fun RouteMap(
         )
     }
 
-    // Modo seguir o carro
-    LaunchedEffect(style, following, recenterKey) {
+    // Modo navegação: câmera perto, inclinada e virada para onde o carro vai
+    LaunchedEffect(recenterKey) { if (recenterKey > 0) followPaused = false }
+    LaunchedEffect(style, following) {
         val m = map ?: return@LaunchedEffect
         if (style == null) return@LaunchedEffect
         runCatching {
             val lc = m.locationComponent
-            if (!lc.isLocationComponentActivated) return@runCatching
-            if (following) {
-                lc.cameraMode = CameraMode.TRACKING_GPS
-                lc.renderMode = RenderMode.GPS
-                lc.zoomWhileTracking(17.0)
-                lc.tiltWhileTracking(45.0)
-            } else {
+            if (lc.isLocationComponentActivated) {
                 lc.cameraMode = CameraMode.NONE
-                lc.renderMode = RenderMode.COMPASS
-                if (recenterKey > 0) {
-                    lc.lastKnownLocation?.let {
-                        m.animateCamera(
-                            CameraUpdateFactory.newCameraPosition(
-                                CameraPosition.Builder().target(LatLng(it.latitude, it.longitude)).zoom(15.0).tilt(0.0).build()
-                            )
-                        )
-                    }
-                }
+                lc.renderMode = if (following) RenderMode.GPS else RenderMode.COMPASS
             }
+        }
+    }
+    LaunchedEffect(style, following, followPaused, followLocation, recenterKey) {
+        val m = map ?: return@LaunchedEffect
+        if (style == null) return@LaunchedEffect
+        val loc = followLocation
+        runCatching { if (loc != null && m.locationComponent.isLocationComponentActivated) m.locationComponent.forceLocationUpdate(loc) }
+        if (following && !followPaused && loc != null) {
+            val bearing = if (loc.hasBearing() && loc.speed > 1.5f) loc.bearing.toDouble() else m.cameraPosition.bearing
+            val pos = CameraPosition.Builder()
+                .target(LatLng(loc.latitude, loc.longitude))
+                .zoom(17.0)
+                .tilt(50.0)
+                .bearing(bearing)
+                .build()
+            val firstTime = m.cameraPosition.zoom < 10
+            if (firstTime) m.moveCamera(CameraUpdateFactory.newCameraPosition(pos))
+            else m.animateCamera(CameraUpdateFactory.newCameraPosition(pos), 900)
+        } else if (!following && recenterKey > 0 && loc != null) {
+            m.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(loc.latitude, loc.longitude), 15.0))
         }
     }
 

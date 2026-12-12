@@ -134,6 +134,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             busy = null
+            geocoder.mapboxError?.let {
+                message = "O Mapbox recusou a consulta: $it. Confira a chave em Configurações."
+                return@launch
+            }
             val missing = route.stops.count { !it.hasLocation }
             val approx = route.stops.count { it.precision == GeoPrecision.APPROX }
             if (todo.isNotEmpty()) {
@@ -164,9 +168,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
             busy = "Calculando tempos entre as paradas…"
             val matrix = try {
-                withContext(Dispatchers.IO) { Valhalla(settings.valhallaUrl).timeMatrix(points) }
+                val (mtx, failed) = withContext(Dispatchers.IO) {
+                    Valhalla(settings.valhallaUrl).timeMatrix(points) { i, n ->
+                        busy = "Calculando tempos pelas ruas ($i de $n)…"
+                    }
+                }
+                if (failed > 0) message = "Parte dos tempos veio por estimativa ($failed blocos sem resposta do servidor)."
+                mtx
             } catch (e: Exception) {
-                message = "Servidor de rotas indisponível; usei distância em linha reta."
+                message = "Servidor de rotas indisponível (${e.message?.take(80)}); usei distância em linha reta."
                 Optimizer.straightLineMatrix(points)
             }
             busy = "Montando a melhor ordem…"
@@ -313,7 +323,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun confirmPickedLocation(p: LatLon) {
         val id = pickingStopId ?: return
         route.stops.firstOrNull { it.id == id }?.let {
-            updateStop(it.copy(lat = p.lat, lon = p.lon, precision = GeoPrecision.MANUAL))
+            updateStop(it.copy(lat = p.lat, lon = p.lon, precision = GeoPrecision.MANUAL, source = "você"))
         }
         pickingStopId = null
         screen = Screen.LIST
@@ -334,10 +344,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun saveSettings(s: Settings) {
+        val old = settings
         storage.saveSettings(s)
         settings = storage.loadSettings()
         voice.enabled = settings.voice
         screen = Screen.LIST
+        // Chave nova ou cidade nova: localiza tudo de novo (menos o que você marcou à mão)
+        val changed = old.mapboxToken != settings.mapboxToken ||
+            old.defaultCity != settings.defaultCity || old.defaultUf != settings.defaultUf
+        if (changed && route.stops.isNotEmpty()) geocodeMissing(force = true)
+        else message = "Configurações salvas."
     }
 
     fun newManualStopId(): String = UUID.randomUUID().toString()

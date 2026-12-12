@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -108,7 +110,7 @@ fun ListScreen(vm: AppViewModel) {
 private fun TopBar(vm: AppViewModel, onAdd: () -> Unit, onClear: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     Surface(color = Yellow) {
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Rota Livre", fontWeight = FontWeight.Bold, fontSize = 20.sp, color = Ink)
                 if (vm.route.stops.isNotEmpty()) {
@@ -138,7 +140,7 @@ private fun TopBar(vm: AppViewModel, onAdd: () -> Unit, onClear: () -> Unit) {
 @Composable
 private fun EmptyState(onImport: () -> Unit, onAdd: () -> Unit) {
     Column(
-        Modifier.fillMaxSize().padding(24.dp),
+        Modifier.fillMaxSize().navigationBarsPadding().padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
@@ -226,7 +228,7 @@ private fun StopRow(seq: Int, stop: Stop, showSeq: Boolean, onClick: () -> Unit,
 @Composable
 private fun BottomActions(vm: AppViewModel, onImport: () -> Unit) {
     Surface(shadowElevation = 8.dp, color = Color.White) {
-        Column(Modifier.fillMaxWidth().padding(12.dp)) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(12.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = onImport, modifier = Modifier.weight(1f)) {
                     Icon(Icons.Filled.AddPhotoAlternate, null, modifier = Modifier.size(18.dp))

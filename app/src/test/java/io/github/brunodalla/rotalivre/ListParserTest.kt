@@ -91,4 +91,12 @@ class ListParserTest {
         assertEquals("Rua Moacir Moro - D" to "121D", ListParser.splitStreetNumber("Rua Moacir Moro - D 121D"))
         assertEquals("Rua Izêo Rosa - E" to "890", ListParser.splitStreetNumber("Rua Izêo Rosa - E 890"))
     }
+
+    @Test
+    fun arrumaTracoColado() {
+        assertEquals(
+            "Avenida Deputado Federal Ernesto de Marco - E 772",
+            ListParser.cleanStreet("Avenida Deputado Federal Ernesto de Marco -E 772 ©"),
+        )
+    }
 }

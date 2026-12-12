@@ -147,6 +147,7 @@ object ListParser {
             if (tail.all { it.length <= 2 }) tokens = tokens.subList(0, lastDigit + 1)
         }
         return tokens.joinToString(" ").trim().trimEnd(',', '.', ';')
+            .replace(Regex("""\s*-\s*([EDed])\s+(?=\d)"""), " - $1 ")
     }
 
     /** "Rua Moacir Moro - E 572" → ("Rua Moacir Moro - E", "572"). */

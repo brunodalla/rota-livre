@@ -23,21 +23,40 @@ class Geocoder(
     private val cepCache = mutableMapOf<String, CepInfo?>()
     private var lastNominatim = 0L
 
+    /** Primeiro erro do Mapbox (ex.: chave recusada), para mostrar na tela. */
+    var mapboxError: String? = null
+        private set
+
     suspend fun geocode(stop: Stop, near: LatLon?): Stop {
         val cepInfo = lookupCep(stop.cep)
         val city = cepInfo?.city?.ifBlank { null } ?: stop.city.ifBlank { defaultCity }
         val uf = cepInfo?.uf?.ifBlank { null } ?: stop.uf.ifBlank { defaultUf }
         val base = stop.copy(city = city, uf = uf)
 
+        var mapboxApprox: Pair<LatLon, GeoPrecision>? = null
         if (mapboxToken.isNotBlank()) {
-            runCatching { mapbox(base, near) }.getOrNull()?.let { (p, prec) ->
-                return base.copy(lat = p.lat, lon = p.lon, precision = prec)
+            val r = try {
+                mapbox(base, cepInfo, near)
+            } catch (e: Exception) {
+                if (mapboxError == null) mapboxError = e.message?.take(120)
+                null
             }
+            if (r != null && r.second == GeoPrecision.EXACT) {
+                return base.copy(lat = r.first.lat, lon = r.first.lon, precision = r.second, source = "Mapbox")
+            }
+            mapboxApprox = r
         }
-        runCatching { nominatim(base, cepInfo) }.getOrNull()?.let { (p, prec) ->
-            return base.copy(lat = p.lat, lon = p.lon, precision = prec)
+        val osm = runCatching { nominatim(base, cepInfo) }.getOrNull()
+        if (osm != null && osm.second == GeoPrecision.EXACT) {
+            return base.copy(lat = osm.first.lat, lon = osm.first.lon, precision = osm.second, source = "OpenStreetMap")
         }
-        return base.copy(lat = null, lon = null, precision = GeoPrecision.NONE)
+        mapboxApprox?.let { (p, prec) ->
+            return base.copy(lat = p.lat, lon = p.lon, precision = prec, source = "Mapbox")
+        }
+        osm?.let { (p, prec) ->
+            return base.copy(lat = p.lat, lon = p.lon, precision = prec, source = "OpenStreetMap")
+        }
+        return base.copy(lat = null, lon = null, precision = GeoPrecision.NONE, source = "")
     }
 
     suspend fun lookupCep(cep: String): CepInfo? {
@@ -57,24 +76,46 @@ class Geocoder(
 
     // ---------- Mapbox (opcional) ----------
 
-    private suspend fun mapbox(stop: Stop, near: LatLon?): Pair<LatLon, GeoPrecision>? {
-        val cepFmt = stop.cep.filter(Char::isDigit).let { if (it.length == 8) "${it.take(5)}-${it.drop(5)}" else "" }
-        val q = listOf("${stop.street} ${stop.number}", cepFmt, stop.city, stop.uf, "Brasil")
-            .filter { it.isNotBlank() }.joinToString(", ")
-        val url = buildString {
-            append("https://api.mapbox.com/search/geocode/v6/forward?q=").append(enc(q))
+    private suspend fun mapbox(stop: Stop, cepInfo: CepInfo?, near: LatLon?): Pair<LatLon, GeoPrecision>? {
+        val digits = stop.cep.filter(Char::isDigit)
+        val cepFmt = if (digits.length == 8) "${digits.take(5)}-${digits.drop(5)}" else ""
+        val houseNumber = stop.number.takeWhile { it.isDigit() }.ifBlank { stop.number }
+        val common = buildString {
             append("&country=br&language=pt&limit=1&types=address,street")
             if (near != null) append("&proximity=${near.lon},${near.lat}")
             append("&access_token=").append(enc(mapboxToken))
         }
-        val features = JSONObject(Http.get(url)).optJSONArray("features") ?: return null
+        // 1) Pesquisa estruturada (campo a campo), mais precisa
+        val structured = buildString {
+            append("https://api.mapbox.com/search/geocode/v6/forward?")
+            append("street=").append(enc(cepInfo?.street?.ifBlank { null } ?: stop.street))
+            if (houseNumber.isNotBlank()) append("&address_number=").append(enc(houseNumber))
+            if (cepFmt.isNotBlank()) append("&postcode=").append(enc(cepFmt))
+            if (stop.city.isNotBlank()) append("&place=").append(enc(stop.city))
+            if (stop.uf.isNotBlank()) append("&region=").append(enc(stop.uf))
+            append(common)
+        }
+        val first = parseMapbox(Http.get(structured))
+        if (first?.second == GeoPrecision.EXACT) return first
+        // 2) Texto livre
+        val q = listOf("${stop.street} ${stop.number}", cepFmt, stop.city, stop.uf, "Brasil")
+            .filter { it.isNotBlank() }.joinToString(", ")
+        val second = parseMapbox(Http.get("https://api.mapbox.com/search/geocode/v6/forward?q=" + enc(q) + common))
+        return when {
+            second?.second == GeoPrecision.EXACT -> second
+            else -> first ?: second
+        }
+    }
+
+    private fun parseMapbox(json: String): Pair<LatLon, GeoPrecision>? {
+        val features = JSONObject(json).optJSONArray("features") ?: return null
         if (features.length() == 0) return null
         val f = features.getJSONObject(0)
         val coords = f.getJSONObject("geometry").getJSONArray("coordinates")
         val props = f.optJSONObject("properties") ?: JSONObject()
         val type = props.optString("feature_type")
         val confidence = props.optJSONObject("match_code")?.optString("confidence") ?: ""
-        val prec = if (type == "address" && confidence in setOf("exact", "high")) GeoPrecision.EXACT else GeoPrecision.APPROX
+        val prec = if (type == "address" && confidence != "low") GeoPrecision.EXACT else GeoPrecision.APPROX
         return LatLon(coords.getDouble(1), coords.getDouble(0)) to prec
     }
 

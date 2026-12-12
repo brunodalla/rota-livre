@@ -24,6 +24,7 @@ data class Stop(
     val lon: Double? = null,
     val precision: GeoPrecision = GeoPrecision.NONE,
     val status: StopStatus = StopStatus.PENDING,
+    val source: String = "",   // quem achou o endereço: "Mapbox", "OpenStreetMap", "CEP", "você"
 ) {
     val hasLocation: Boolean get() = lat != null && lon != null
     val mainLabel: String get() = labels.firstOrNull { it != "-" } ?: labels.firstOrNull() ?: "?"
@@ -47,6 +48,7 @@ data class Stop(
         lon?.let { put("lon", it) }
         put("precision", precision.name)
         put("status", status.name)
+        put("source", source)
     }
 
     companion object {
@@ -68,6 +70,7 @@ data class Stop(
                     .getOrDefault(GeoPrecision.NONE),
                 status = runCatching { StopStatus.valueOf(o.optString("status")) }
                     .getOrDefault(StopStatus.PENDING),
+                source = o.optString("source"),
             )
         }
     }
