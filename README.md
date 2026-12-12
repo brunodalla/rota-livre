@@ -13,7 +13,7 @@ Sem assinatura, sem anúncio, sem cadastro.
 3. Toque no arquivo baixado. Na primeira vez, o Android pede para permitir instalar apps dessa fonte: permita.
 4. Abra o Rota Livre e permita o acesso à localização.
 
-Versões novas instalam por cima da antiga, sem perder a rota.
+Versões novas instalam por cima da antiga, sem perder a rota. A partir da 0.1.6, o próprio app avisa quando sai versão nova (Configurações → Atualizações).
 
 ## Como usar
 
@@ -21,7 +21,7 @@ Versões novas instalam por cima da antiga, sem perder a rota.
 2. **No Rota Livre**, toque em **Importar prints** e escolha as imagens. (Ou, na galeria, selecione os prints → Compartilhar → Rota Livre.)
 3. Confira a lista. Paradas com ⚠ amarelo estão aproximadas; com ⚠ vermelho não foram achadas. Toque nelas para corrigir ou **marcar no mapa**.
 4. Toque em **Otimizar** e depois em **Iniciar entregas**.
-5. O número grande no cartão é o **número do pacote** do Mercado Livre, o mesmo da etiqueta no seu carro.
+5. O número grande no cartão é o **número do pacote** do Mercado Livre, o mesmo da etiqueta no seu carro. Cada pacote é uma parada, como no print (o 25 e o 25.1 podem ficar em lugares diferentes).
 
 A baixa da entrega continua sendo feita no app do Mercado Livre. O Rota Livre só cuida do caminho.
 
