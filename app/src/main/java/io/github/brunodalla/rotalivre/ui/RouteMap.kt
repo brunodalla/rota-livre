@@ -1,0 +1,289 @@
+package io.github.brunodalla.rotalivre.ui
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Color
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import io.github.brunodalla.rotalivre.data.GeoPrecision
+import io.github.brunodalla.rotalivre.data.Settings
+import io.github.brunodalla.rotalivre.data.Stop
+import io.github.brunodalla.rotalivre.data.StopStatus
+import io.github.brunodalla.rotalivre.geo.LatLon
+import org.maplibre.android.MapLibre
+import org.maplibre.android.camera.CameraPosition
+import org.maplibre.android.camera.CameraUpdateFactory
+import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.geometry.LatLngBounds
+import org.maplibre.android.location.LocationComponentActivationOptions
+import org.maplibre.android.location.modes.CameraMode
+import org.maplibre.android.location.modes.RenderMode
+import org.maplibre.android.maps.MapLibreMap
+import org.maplibre.android.maps.MapView
+import org.maplibre.android.maps.Style
+import org.maplibre.android.style.expressions.Expression
+import org.maplibre.android.style.layers.CircleLayer
+import org.maplibre.android.style.layers.LineLayer
+import org.maplibre.android.style.layers.Property
+import org.maplibre.android.style.layers.PropertyFactory
+import org.maplibre.android.style.layers.SymbolLayer
+import org.maplibre.android.style.sources.GeoJsonSource
+import org.maplibre.geojson.Feature
+import org.maplibre.geojson.FeatureCollection
+import org.maplibre.geojson.LineString
+import org.maplibre.geojson.Point
+
+private const val SRC_ROUTE = "rota-src"
+private const val SRC_STOPS = "paradas-src"
+private const val SRC_PICK = "escolha-src"
+
+/**
+ * Mapa (MapLibre + OpenFreeMap, grátis e sem chave) com as paradas numeradas,
+ * a linha da rota e a seta do carro.
+ */
+@Composable
+fun RouteMap(
+    modifier: Modifier,
+    stops: List<Stop>,
+    nextStopId: String?,
+    routeShape: List<LatLon>?,
+    following: Boolean,
+    recenterKey: Int = 0,
+    pickedPoint: LatLon? = null,
+    onMapClick: ((LatLon) -> Unit)? = null,
+    onStopClick: ((String) -> Unit)? = null,
+) {
+    val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val mapView = remember {
+        MapLibre.getInstance(context)
+        MapView(context).also { it.onCreate(null) }
+    }
+    var map by remember { mutableStateOf<MapLibreMap?>(null) }
+    var style by remember { mutableStateOf<Style?>(null) }
+    var didFit by remember { mutableStateOf(false) }
+    val clickHandler by rememberUpdatedState(onMapClick)
+    val stopClickHandler by rememberUpdatedState(onStopClick)
+
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> mapView.onStart()
+                Lifecycle.Event.ON_RESUME -> mapView.onResume()
+                Lifecycle.Event.ON_PAUSE -> mapView.onPause()
+                Lifecycle.Event.ON_STOP -> mapView.onStop()
+                else -> Unit
+            }
+        }
+        lifecycle.addObserver(observer)
+        if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) mapView.onStart()
+        if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) mapView.onResume()
+        onDispose {
+            lifecycle.removeObserver(observer)
+            mapView.onPause()
+            mapView.onStop()
+            mapView.onDestroy()
+        }
+    }
+
+    LaunchedEffect(mapView) {
+        mapView.getMapAsync { m ->
+            map = m
+            m.uiSettings.isCompassEnabled = true
+            m.uiSettings.isAttributionEnabled = true
+            m.uiSettings.isLogoEnabled = false
+            m.setStyle(Style.Builder().fromUri(Settings.MAP_STYLE)) { s ->
+                setupLayers(s)
+                enableLocation(context, m, s)
+                style = s
+            }
+            m.addOnMapClickListener { latLng ->
+                val screenPoint = m.projection.toScreenLocation(latLng)
+                val hits = m.queryRenderedFeatures(screenPoint, "paradas-circulo")
+                val id = hits.firstOrNull()?.getStringProperty("id")
+                if (id != null && stopClickHandler != null) {
+                    stopClickHandler?.invoke(id)
+                    true
+                } else {
+                    val h = clickHandler
+                    if (h != null) { h(LatLon(latLng.latitude, latLng.longitude)); true } else false
+                }
+            }
+        }
+    }
+
+    // Atualiza paradas
+    LaunchedEffect(style, stops, nextStopId) {
+        val s = style ?: return@LaunchedEffect
+        val features = stops.filter { it.hasLocation }.map { st ->
+            Feature.fromGeometry(Point.fromLngLat(st.lon!!, st.lat!!)).apply {
+                addStringProperty("id", st.id)
+                addStringProperty("label", st.mainLabel)
+                addStringProperty(
+                    "state", when {
+                        st.id == nextStopId -> "next"
+                        st.status == StopStatus.DELIVERED -> "done"
+                        st.status == StopStatus.SKIPPED -> "skip"
+                        st.precision == GeoPrecision.APPROX -> "approx"
+                        else -> "pending"
+                    }
+                )
+            }
+        }
+        s.getSourceAs<GeoJsonSource>(SRC_STOPS)?.setGeoJson(FeatureCollection.fromFeatures(features))
+        val m = map
+        if (m != null && !didFit && !following && features.isNotEmpty()) {
+            didFit = true
+            fitTo(m, stops.filter { it.hasLocation }.map { LatLng(it.lat!!, it.lon!!) })
+        }
+    }
+
+    // Atualiza linha da rota
+    LaunchedEffect(style, routeShape) {
+        val s = style ?: return@LaunchedEffect
+        val src = s.getSourceAs<GeoJsonSource>(SRC_ROUTE) ?: return@LaunchedEffect
+        val shape = routeShape
+        if (shape == null || shape.size < 2) {
+            src.setGeoJson(FeatureCollection.fromFeatures(emptyList()))
+        } else {
+            val line = LineString.fromLngLats(shape.map { Point.fromLngLat(it.lon, it.lat) })
+            src.setGeoJson(FeatureCollection.fromFeature(Feature.fromGeometry(line)))
+        }
+    }
+
+    // Ponto escolhido à mão
+    LaunchedEffect(style, pickedPoint) {
+        val s = style ?: return@LaunchedEffect
+        val src = s.getSourceAs<GeoJsonSource>(SRC_PICK) ?: return@LaunchedEffect
+        val p = pickedPoint
+        src.setGeoJson(
+            if (p == null) FeatureCollection.fromFeatures(emptyList())
+            else FeatureCollection.fromFeature(Feature.fromGeometry(Point.fromLngLat(p.lon, p.lat)))
+        )
+    }
+
+    // Modo seguir o carro
+    LaunchedEffect(style, following, recenterKey) {
+        val m = map ?: return@LaunchedEffect
+        if (style == null) return@LaunchedEffect
+        runCatching {
+            val lc = m.locationComponent
+            if (!lc.isLocationComponentActivated) return@runCatching
+            if (following) {
+                lc.cameraMode = CameraMode.TRACKING_GPS
+                lc.renderMode = RenderMode.GPS
+                lc.zoomWhileTracking(17.0)
+                lc.tiltWhileTracking(45.0)
+            } else {
+                lc.cameraMode = CameraMode.NONE
+                lc.renderMode = RenderMode.COMPASS
+                if (recenterKey > 0) {
+                    lc.lastKnownLocation?.let {
+                        m.animateCamera(
+                            CameraUpdateFactory.newCameraPosition(
+                                CameraPosition.Builder().target(LatLng(it.latitude, it.longitude)).zoom(15.0).tilt(0.0).build()
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    AndroidView(factory = { mapView }, modifier = modifier)
+}
+
+private fun fitTo(m: MapLibreMap, points: List<LatLng>) {
+    if (points.isEmpty()) return
+    if (points.size == 1) {
+        m.moveCamera(CameraUpdateFactory.newLatLngZoom(points[0], 15.0))
+        return
+    }
+    val bounds = LatLngBounds.Builder().includes(points).build()
+    m.moveCamera(CameraUpdateFactory.newLatLngBounds(bounds, 80))
+}
+
+private fun setupLayers(s: Style) {
+    s.addSource(GeoJsonSource(SRC_ROUTE, FeatureCollection.fromFeatures(emptyList())))
+    s.addSource(GeoJsonSource(SRC_STOPS, FeatureCollection.fromFeatures(emptyList())))
+    s.addSource(GeoJsonSource(SRC_PICK, FeatureCollection.fromFeatures(emptyList())))
+
+    s.addLayer(
+        LineLayer("rota-borda", SRC_ROUTE).withProperties(
+            PropertyFactory.lineColor(Color.parseColor("#0B4F8A")),
+            PropertyFactory.lineWidth(11f),
+            PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+            PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+        )
+    )
+    s.addLayer(
+        LineLayer("rota-linha", SRC_ROUTE).withProperties(
+            PropertyFactory.lineColor(Color.parseColor("#2F8CFF")),
+            PropertyFactory.lineWidth(7f),
+            PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+            PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+        )
+    )
+    s.addLayer(
+        CircleLayer("paradas-circulo", SRC_STOPS).withProperties(
+            PropertyFactory.circleRadius(
+                Expression.match(Expression.get("state"), Expression.literal(13f), Expression.stop("next", 18f))
+            ),
+            PropertyFactory.circleColor(
+                Expression.match(
+                    Expression.get("state"), Expression.color(Color.parseColor("#1F7A3A")),
+                    Expression.stop("next", Expression.color(Color.parseColor("#E53935"))),
+                    Expression.stop("done", Expression.color(Color.parseColor("#9E9E9E"))),
+                    Expression.stop("skip", Expression.color(Color.parseColor("#FB8C00"))),
+                    Expression.stop("approx", Expression.color(Color.parseColor("#C9A400"))),
+                )
+            ),
+            PropertyFactory.circleStrokeColor(Color.WHITE),
+            PropertyFactory.circleStrokeWidth(2f),
+        )
+    )
+    s.addLayer(
+        SymbolLayer("paradas-numero", SRC_STOPS).withProperties(
+            PropertyFactory.textField(Expression.get("label")),
+            PropertyFactory.textFont(arrayOf("Noto Sans Bold")),
+            PropertyFactory.textSize(12f),
+            PropertyFactory.textColor(Color.WHITE),
+            PropertyFactory.textAllowOverlap(true),
+            PropertyFactory.textIgnorePlacement(true),
+        )
+    )
+    s.addLayer(
+        CircleLayer("escolha", SRC_PICK).withProperties(
+            PropertyFactory.circleRadius(12f),
+            PropertyFactory.circleColor(Color.parseColor("#E53935")),
+            PropertyFactory.circleStrokeColor(Color.WHITE),
+            PropertyFactory.circleStrokeWidth(3f),
+        )
+    )
+}
+
+@SuppressLint("MissingPermission")
+private fun enableLocation(context: Context, m: MapLibreMap, s: Style) {
+    runCatching {
+        val lc = m.locationComponent
+        lc.activateLocationComponent(
+            LocationComponentActivationOptions.builder(context, s)
+                .useDefaultLocationEngine(true)
+                .build()
+        )
+        lc.isLocationComponentEnabled = true
+        lc.renderMode = RenderMode.COMPASS
+    }
+}
