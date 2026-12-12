@@ -2,6 +2,7 @@ package io.github.brunodalla.rotalivre.geo
 
 import io.github.brunodalla.rotalivre.data.GeoPrecision
 import io.github.brunodalla.rotalivre.data.Stop
+import io.github.brunodalla.rotalivre.ocr.ListParser
 import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
@@ -31,7 +32,12 @@ class Geocoder(
         val cepInfo = lookupCep(stop.cep)
         val city = cepInfo?.city?.ifBlank { null } ?: stop.city.ifBlank { defaultCity }
         val uf = cepInfo?.uf?.ifBlank { null } ?: stop.uf.ifBlank { defaultUf }
-        val base = stop.copy(city = city, uf = uf)
+        // A leitura do print às vezes erra acentos ("Izêẽo" no lugar de "Izêo").
+        // Se o CEP tem o nome oficial da rua e ele é parecido, usa o oficial.
+        val officialStreet = cepInfo?.street?.takeIf {
+            it.isNotBlank() && it != stop.street && ListParser.similarity(it, stop.street) >= 0.75
+        }
+        val base = stop.copy(city = city, uf = uf, street = officialStreet ?: stop.street)
 
         var mapboxApprox: Pair<LatLon, GeoPrecision>? = null
         if (mapboxToken.isNotBlank()) {

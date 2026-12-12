@@ -3,6 +3,7 @@ package io.github.brunodalla.rotalivre
 import io.github.brunodalla.rotalivre.ocr.ListParser
 import io.github.brunodalla.rotalivre.ocr.OcrLine
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ListParserTest {
@@ -98,5 +99,27 @@ class ListParserTest {
             "Avenida Deputado Federal Ernesto de Marco - E 772",
             ListParser.cleanStreet("Avenida Deputado Federal Ernesto de Marco -E 772 ©"),
         )
+    }
+
+    @Test
+    fun reconheceNomeOficialParecido() {
+        assertTrue(ListParser.similarity("Rua Izêo Rosa - E", "Rua Izêẽo Rosa - E") >= 0.75)
+        assertTrue(ListParser.similarity("Rua Izêo Rosa - E", "Rua Moacir Moro - E") < 0.75)
+    }
+
+    @Test
+    fun pacoteComTracoUsaEtiqueta() {
+        y = 0
+        val lines = listOf(
+            line("08:15h a 13:00h", left = 460),
+            line("— Rua Angelo Mulinari - E 783", left = 50),
+            line("Casa Sim Nome, CEP 89809723"),
+            line("Entrega 1 unidade | ETIQUETA ##A-25.1…"),
+            line("Chego em 30 minutos"),
+        )
+        val r = ListParser.parse(lines, 610)
+        assertEquals(1, r.size)
+        assertEquals("25.1", r[0].label)
+        assertEquals("Rua Angelo Mulinari - E", r[0].street)
     }
 }

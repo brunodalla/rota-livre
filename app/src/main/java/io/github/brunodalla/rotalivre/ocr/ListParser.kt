@@ -146,7 +146,7 @@ object ListParser {
             val tail = tokens.subList(lastDigit + 1, tokens.size)
             if (tail.all { it.length <= 2 }) tokens = tokens.subList(0, lastDigit + 1)
         }
-        return tokens.joinToString(" ").trim().trimEnd(',', '.', ';')
+        return tokens.joinToString(" ").trim().trimStart('-', '–', '—', ' ').trimEnd(',', '.', ';')
             .replace(Regex("""\s*-\s*([EDed])\s+(?=\d)"""), " - $1 ")
     }
 
@@ -158,6 +158,24 @@ object ListParser {
         val number = tokens.subList(idx, tokens.size).joinToString(" ")
         val street = tokens.subList(0, idx).joinToString(" ").trimEnd(',', ' ')
         return street to number
+    }
+
+    /** 0..1: quão parecidos são dois nomes de rua, ignorando acentos e pontuação. */
+    fun similarity(a: String, b: String): Double {
+        val x = normalize(a)
+        val y = normalize(b)
+        if (x.isEmpty() || y.isEmpty()) return 0.0
+        val prev = IntArray(y.length + 1) { it }
+        val cur = IntArray(y.length + 1)
+        for (i in 1..x.length) {
+            cur[0] = i
+            for (j in 1..y.length) {
+                val cost = if (x[i - 1] == y[j - 1]) 0 else 1
+                cur[j] = minOf(cur[j - 1] + 1, prev[j] + 1, prev[j - 1] + cost)
+            }
+            cur.copyInto(prev)
+        }
+        return 1.0 - prev[y.length].toDouble() / maxOf(x.length, y.length)
     }
 
     fun normalize(s: String): String =
