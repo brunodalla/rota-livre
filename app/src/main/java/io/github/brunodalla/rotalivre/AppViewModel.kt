@@ -61,8 +61,52 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var editingStopId by mutableStateOf<String?>(null)
     var pickingStopId by mutableStateOf<String?>(null); private set
 
+    // Atualizações
+    private val updater = Updater(app)
+    val appVersion: String get() = updater.currentVersion
+    var updateInfo by mutableStateOf<UpdateInfo?>(null)
+    private var downloadedApk: java.io.File? = null
+
     init {
         voice.enabled = settings.voice
+        if (settings.autoUpdate) checkForUpdates(manual = false)
+    }
+
+    fun checkForUpdates(manual: Boolean) {
+        viewModelScope.launch {
+            if (manual) busy = "Procurando versão nova…"
+            val info = try {
+                updater.check()
+            } catch (e: Exception) {
+                if (manual) message = "Não consegui verificar agora (${e.message?.take(60)})."
+                null
+            }
+            busy = null
+            if (info != null) updateInfo = info
+            else if (manual && message == null) message = "Você já está na versão mais nova ($appVersion)."
+        }
+    }
+
+    fun startUpdate() {
+        val info = updateInfo ?: return
+        if (!updater.canInstall()) {
+            message = "Permita \"Instalar apps desconhecidos\" para o Rota Livre, volte e toque em Atualizar de novo."
+            updater.openInstallPermissionSettings()
+            return
+        }
+        viewModelScope.launch {
+            try {
+                val file = downloadedApk?.takeIf { it.exists() && it.name.contains(info.version) }
+                    ?: updater.download(info) { pct -> busy = "Baixando versão ${info.version}… $pct%" }
+                downloadedApk = file
+                busy = null
+                updateInfo = null
+                updater.install(file)
+            } catch (e: Exception) {
+                busy = null
+                message = "Falha ao baixar a atualização (${e.message?.take(60)})."
+            }
+        }
     }
 
     val navStop: Stop? get() = route.stops.firstOrNull { it.id == navStopId }

@@ -25,6 +25,7 @@ class Storage(context: Context) {
         voice = prefs.getBoolean("voice", true),
         defaultCity = prefs.getString("defaultCity", "") ?: "",
         defaultUf = prefs.getString("defaultUf", "") ?: "",
+        autoUpdate = prefs.getBoolean("autoUpdate", true),
     )
 
     fun saveSettings(s: Settings) {
@@ -34,6 +35,7 @@ class Storage(context: Context) {
             .putBoolean("voice", s.voice)
             .putString("defaultCity", s.defaultCity.trim())
             .putString("defaultUf", s.defaultUf.trim())
+            .putBoolean("autoUpdate", s.autoUpdate)
             .apply()
     }
 }

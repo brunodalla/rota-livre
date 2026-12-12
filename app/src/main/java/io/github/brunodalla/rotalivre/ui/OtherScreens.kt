@@ -61,6 +61,17 @@ fun AppRoot(vm: AppViewModel) {
             Screen.PICK_LOCATION -> PickLocationScreen(vm)
         }
         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = 140.dp))
+        vm.updateInfo?.let { info ->
+            if (vm.screen != Screen.NAV) {
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = { vm.updateInfo = null },
+                    title = { Text("Versão nova: ${info.version}") },
+                    text = { Text("Você está na ${vm.appVersion}. Quer baixar e instalar agora? Sua rota não se perde.") },
+                    confirmButton = { androidx.compose.material3.TextButton(onClick = { vm.startUpdate() }) { Text("Atualizar") } },
+                    dismissButton = { androidx.compose.material3.TextButton(onClick = { vm.updateInfo = null }) { Text("Depois") } },
+                )
+            }
+        }
         vm.busy?.let { BusyOverlay(it) }
     }
 }
@@ -134,6 +145,7 @@ fun SettingsScreen(vm: AppViewModel) {
     var city by remember { mutableStateOf(s.defaultCity) }
     var uf by remember { mutableStateOf(s.defaultUf) }
     var voice by remember { mutableStateOf(s.voice) }
+    var autoUpdate by remember { mutableStateOf(s.autoUpdate) }
 
     Column(Modifier.fillMaxSize()) {
         SimpleTopBar("Configurações") { vm.screen = Screen.LIST }
@@ -163,9 +175,19 @@ fun SettingsScreen(vm: AppViewModel) {
             OutlinedTextField(valhalla, { valhalla = it }, singleLine = true, modifier = Modifier.fillMaxWidth())
             OutlinedButton(onClick = { valhalla = Settings.DEFAULT_VALHALLA }) { Text("Voltar ao padrão") }
 
+            Text("Atualizações", fontWeight = FontWeight.SemiBold)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Procurar versão nova ao abrir o app", Modifier.weight(1f), fontSize = 16.sp)
+                Switch(checked = autoUpdate, onCheckedChange = { autoUpdate = it })
+            }
+            OutlinedButton(onClick = { vm.checkForUpdates(manual = true) }, modifier = Modifier.fillMaxWidth()) {
+                Text("Verificar atualizações agora")
+            }
+            Text("Versão instalada: ${vm.appVersion}", fontSize = 13.sp, color = Color.DarkGray)
+
             Spacer(Modifier.height(8.dp))
             Button(
-                onClick = { vm.saveSettings(Settings(token, valhalla, voice, city, uf)) },
+                onClick = { vm.saveSettings(Settings(token, valhalla, voice, city, uf, autoUpdate)) },
                 modifier = Modifier.fillMaxWidth().height(52.dp),
             ) { Text("Salvar") }
 

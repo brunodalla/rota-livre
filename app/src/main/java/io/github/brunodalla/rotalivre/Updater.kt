@@ -1,0 +1,101 @@
+package io.github.brunodalla.rotalivre
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.core.content.FileProvider
+import io.github.brunodalla.rotalivre.geo.Http
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.Request
+import org.json.JSONObject
+import java.io.File
+import java.io.IOException
+
+data class UpdateInfo(val version: String, val apkUrl: String, val notes: String)
+
+/**
+ * Procura versão nova na página de versões do GitHub, baixa o APK e abre o instalador do Android.
+ */
+class Updater(private val context: Context) {
+
+    val currentVersion: String = runCatching {
+        context.packageManager.getPackageInfo(context.packageName, 0).versionName
+    }.getOrNull() ?: "0"
+
+    suspend fun check(): UpdateInfo? {
+        val json = JSONObject(Http.get("https://api.github.com/repos/$REPO/releases/latest"))
+        val version = json.optString("tag_name").removePrefix("v")
+        val assets = json.optJSONArray("assets") ?: return null
+        val apk = (0 until assets.length()).map { assets.getJSONObject(it) }
+            .firstOrNull { it.optString("name").endsWith(".apk") } ?: return null
+        if (!isNewer(version, currentVersion)) return null
+        return UpdateInfo(version, apk.getString("browser_download_url"), json.optString("body"))
+    }
+
+    suspend fun download(info: UpdateInfo, onProgress: (Int) -> Unit): File = withContext(Dispatchers.IO) {
+        val dir = File(context.cacheDir, "updates").apply { mkdirs() }
+        dir.listFiles()?.forEach { it.delete() }
+        val file = File(dir, "RotaLivre-${info.version}.apk")
+        val req = Request.Builder().url(info.apkUrl).header("User-Agent", Http.USER_AGENT).build()
+        Http.client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
+            val body = resp.body ?: throw IOException("download vazio")
+            val total = body.contentLength()
+            body.byteStream().use { input ->
+                file.outputStream().use { out ->
+                    val buf = ByteArray(64 * 1024)
+                    var read = 0L
+                    var lastPct = -1
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        out.write(buf, 0, n)
+                        read += n
+                        if (total > 0) {
+                            val pct = (read * 100 / total).toInt()
+                            if (pct != lastPct) { lastPct = pct; onProgress(pct) }
+                        }
+                    }
+                }
+            }
+        }
+        file
+    }
+
+    /** O Android exige que você permita, uma vez, que o Rota Livre instale atualizações. */
+    fun canInstall(): Boolean =
+        Build.VERSION.SDK_INT < 26 || context.packageManager.canRequestPackageInstalls()
+
+    fun openInstallPermissionSettings() {
+        val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(intent)
+    }
+
+    fun install(file: File) {
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+        val intent = Intent(Intent.ACTION_VIEW)
+            .setDataAndType(uri, "application/vnd.android.package-archive")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(intent)
+    }
+
+    companion object {
+        const val REPO = "brunodalla/rota-livre"
+
+        /** "0.1.7" é mais nova que "0.1.5"? */
+        fun isNewer(remote: String, local: String): Boolean {
+            val r = remote.split('.').map { it.toIntOrNull() ?: 0 }
+            val l = local.split('.').map { it.toIntOrNull() ?: 0 }
+            for (i in 0 until maxOf(r.size, l.size)) {
+                val a = r.getOrElse(i) { 0 }
+                val b = l.getOrElse(i) { 0 }
+                if (a != b) return a > b
+            }
+            return false
+        }
+    }
+}

@@ -16,7 +16,7 @@ import org.junit.Test
 class LogicTest {
 
     @Test
-    fun juntaPacotesRepetidosEMesmoEndereco() {
+    fun cadaPacoteViraUmaParada() {
         val pkgs = listOf(
             ParsedPackage("25", "Rua Angelo Mulinari - E", "783", "Casa Sim Nome", "89809723", 1),
             ParsedPackage("23", "Rua Angelo Mulinari - E", "591", "Efapi", "89809723", 1),
@@ -24,10 +24,7 @@ class LogicTest {
             ParsedPackage("23", "Rua Angelo Mulinari - E", "591", "Efapi", "89809723", 1), // lido em outro print
         )
         val stops = Importer.mergeIntoStops(pkgs)
-        assertEquals(2, stops.size)
-        assertEquals(listOf("23"), stops[0].labels)
-        assertEquals(listOf("25", "25.1"), stops[1].labels)
-        assertEquals(2, stops[1].units)
+        assertEquals(listOf("23", "25", "25.1"), stops.map { it.mainLabel })
     }
 
     @Test
@@ -93,5 +90,13 @@ class LogicTest {
         u = eng.update(LatLon(-27.1012, -52.6978), 5f, 10f)
         u = eng.update(LatLon(-27.1014, -52.6976), 5f, 10f)
         assertTrue(u.offRoute)
+    }
+
+    @Test
+    fun comparaVersoes() {
+        assertTrue(Updater.isNewer("0.1.7", "0.1.5"))
+        assertTrue(Updater.isNewer("0.1.10", "0.1.9"))
+        assertFalse(Updater.isNewer("0.1.5", "0.1.5"))
+        assertFalse(Updater.isNewer("0.1.4", "0.1.5"))
     }
 }

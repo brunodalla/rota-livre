@@ -103,6 +103,7 @@ data class Settings(
     val voice: Boolean = true,
     val defaultCity: String = "",
     val defaultUf: String = "",
+    val autoUpdate: Boolean = true,
 ) {
     companion object {
         const val DEFAULT_VALHALLA = "https://valhalla1.openstreetmap.de"

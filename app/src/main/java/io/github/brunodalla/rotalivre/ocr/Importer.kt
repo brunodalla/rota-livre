@@ -88,26 +88,19 @@ class Importer(private val context: Context) {
 
     companion object {
         /**
-         * Junta os pacotes lidos em paradas:
-         * - o mesmo pacote lido em dois prints conta uma vez só;
-         * - pacotes diferentes no mesmo endereço viram uma parada só.
+         * Transforma os pacotes lidos em paradas, seguindo o print: cada pacote é uma parada
+         * (o 25 e o 25.1 podem ficar em lugares diferentes, mesmo com endereço parecido).
+         * O mesmo pacote lido em dois prints conta uma vez só.
          */
         fun mergeIntoStops(packages: List<ParsedPackage>, existing: List<Stop> = emptyList()): List<Stop> {
             val stops = existing.toMutableList()
-            val seenLabels = existing.flatMap { it.labels }.filter { it != "-" }.toMutableSet()
-
-            fun addressKey(street: String, number: String, cep: String) =
-                ListParser.normalize("$street $number") + "|" + cep.filter(Char::isDigit)
+            val seen = existing.map { identity(it.mainLabel, it.street, it.number, it.cep) }.toMutableSet()
 
             for (p in packages) {
-                if (p.label != "-" && p.label in seenLabels) continue
-                val key = addressKey(p.street, p.number, p.cep)
-                val idx = stops.indexOfFirst { addressKey(it.street, it.number, it.cep) == key }
-                if (idx >= 0) {
-                    val s = stops[idx]
-                    if (p.label == "-" && "-" in s.labels) continue
-                    stops[idx] = s.copy(labels = s.labels + p.label, units = s.units + p.units)
-                } else {
+                val key = identity(p.label, p.street, p.number, p.cep)
+                if (key in seen) continue
+                seen += key
+                run {
                     stops += Stop(
                         id = UUID.randomUUID().toString(),
                         labels = listOf(p.label),
@@ -118,10 +111,14 @@ class Importer(private val context: Context) {
                         units = p.units,
                     )
                 }
-                if (p.label != "-") seenLabels += p.label
             }
             return stops.sortedWith(compareBy({ labelSortKey(it.mainLabel) }, { it.mainLabel }))
         }
+
+        /** Pacote com número: o número identifica. Sem número ("-"): o endereço identifica. */
+        private fun identity(label: String, street: String, number: String, cep: String): String =
+            if (label != "-") "L:$label"
+            else "A:" + ListParser.normalize("$street $number") + "|" + cep.filter(Char::isDigit)
 
         fun labelSortKey(label: String): Double = label.replace(',', '.').toDoubleOrNull() ?: Double.MAX_VALUE
     }
