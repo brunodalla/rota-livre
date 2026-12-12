@@ -19,23 +19,31 @@ android {
     }
 
     signingConfigs {
-        // Chave fixa e pública (só para instalar fora da Play Store).
-        // Com ela, cada versão nova instala por cima da anterior sem perder a rota.
-        create("shared") {
-            storeFile = file("debug.keystore")
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
+        // Chave oficial e SECRETA: só existe nos segredos do GitHub e com o dono do projeto.
+        // Ela garante que só versões publicadas por ele instalem por cima do app.
+        val keystorePath = System.getenv("SIGNING_KEYSTORE_PATH")
+        if (!keystorePath.isNullOrBlank()) {
+            create("official") {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("SIGNING_STORE_PASSWORD")
+                keyAlias = System.getenv("SIGNING_KEY_ALIAS")
+                keyPassword = System.getenv("SIGNING_KEY_PASSWORD")
+            }
+        } else if (file("debug.keystore").exists()) {
+            // Transição: chave antiga (pública). Será removida quando a chave oficial estiver ativa.
+            create("official") {
+                storeFile = file("debug.keystore")
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
         }
     }
 
     buildTypes {
-        getByName("debug") {
-            signingConfig = signingConfigs.getByName("shared")
-        }
         getByName("release") {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("shared")
+            signingConfig = signingConfigs.findByName("official")
         }
     }
 

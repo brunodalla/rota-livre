@@ -63,7 +63,7 @@ app/src/main/java/io/github/brunodalla/rotalivre/
 
 Contribuições são bem-vindas, principalmente formatos de print de outros apps de entrega.
 
-O `app/debug.keystore` é público de propósito: serve só para que versões novas instalem por cima das antigas.
+Segurança (assinatura secreta, verificação das atualizações, permissões): veja [SECURITY.md](SECURITY.md).
 
 ## Licença
 

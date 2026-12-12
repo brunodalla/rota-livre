@@ -72,9 +72,11 @@ class MainActivity : ComponentActivity() {
                 else intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM)) ?: emptyList()
             else -> emptyList()
         }
-        if (uris.isNotEmpty()) {
+        // Segurança: só aceita imagens compartilhadas por outro app (content://), nunca caminhos de arquivo.
+        val safe = uris.filter { it.scheme == "content" && it.authority != "${packageName}.files" }
+        if (safe.isNotEmpty()) {
             intent.action = null
-            vm.importImages(uris)
+            vm.importImages(safe)
         }
     }
 }

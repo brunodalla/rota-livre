@@ -5,45 +5,97 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# Por padrão, nenhum job pode alterar o repositório.
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
+      # Ações fixadas por código (hash), não por nome de versão: ninguém troca o código delas sem a gente ver.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: temurin
           java-version: 17
 
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
         with:
           gradle-version: "8.11.1"
 
       - name: Testes
         run: gradle :app:testDebugUnitTest --stacktrace
 
+      - name: Chave oficial de assinatura
+        env:
+          KEYSTORE_B64: ${{ secrets.SIGNING_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            echo "SIGNING_KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+            echo "Usando a chave oficial."
+          else
+            echo "::warning::Chave oficial ainda não configurada; usando a chave de transição."
+          fi
+
       - name: Montar APK
+        env:
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
         run: gradle :app:assembleRelease --stacktrace
 
-      - name: Renomear
-        run: cp app/build/outputs/apk/release/app-release.apk RotaLivre.apk
+      - name: Conferir assinatura e apagar a chave
+        run: |
+          rm -f "$RUNNER_TEMP/release.jks"
+          cp app/build/outputs/apk/release/app-release.apk RotaLivre.apk
+          APKSIGNER=$(ls -d $ANDROID_HOME/build-tools/*/ | sort -V | tail -1)apksigner
+          "$APKSIGNER" verify --print-certs RotaLivre.apk | grep -E "SHA-256|Signer"
+          sha256sum RotaLivre.apk | cut -d' ' -f1 > RotaLivre.apk.sha256
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: RotaLivre-apk
-          path: RotaLivre.apk
+          path: |
+            RotaLivre.apk
+            RotaLivre.apk.sha256
 
-      - name: Publicar na página de versões
-        uses: softprops/action-gh-release@v2
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    # Só este job pode publicar, e só a partir da main deste repositório (nunca de forks).
+    if: github.repository == 'brunodalla/rota-livre' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: RotaLivre-apk
+
+      - name: Preparar notas
+        run: |
+          SHA=$(cat RotaLivre.apk.sha256)
+          {
+            echo "Baixe o arquivo **RotaLivre.apk** abaixo pelo celular e toque nele para instalar."
+            echo "Quem já tem o app recebe o aviso de atualização dentro dele."
+            echo
+            echo "SHA-256: \`$SHA\`"
+          } > notes.md
+
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           tag_name: v0.1.${{ github.run_number }}
           name: Rota Livre 0.1.${{ github.run_number }}
           make_latest: true
           files: RotaLivre.apk
-          body: |
-            Baixe o arquivo **RotaLivre.apk** abaixo pelo celular e toque nele para instalar.
-            Na primeira vez, o Android pede para permitir instalar apps desta fonte.
+          body_path: notes.md
