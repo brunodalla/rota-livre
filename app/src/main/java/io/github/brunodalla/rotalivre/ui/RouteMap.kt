@@ -135,19 +135,35 @@ fun RouteMap(
     // Atualiza paradas
     LaunchedEffect(style, stops, nextStopId) {
         val s = style ?: return@LaunchedEffect
-        val features = stops.filter { it.hasLocation }.map { st ->
-            Feature.fromGeometry(Point.fromLngLat(st.lon!!, st.lat!!)).apply {
-                addStringProperty("id", st.id)
-                addStringProperty("label", st.mainLabel)
-                addStringProperty(
-                    "state", when {
-                        st.id == nextStopId -> "next"
-                        st.status == StopStatus.DELIVERED -> "done"
-                        st.status == StopStatus.SKIPPED -> "skip"
-                        st.precision == GeoPrecision.APPROX -> "approx"
-                        else -> "pending"
-                    }
-                )
+        // Paradas no mesmo ponto (ex.: dois endereços aproximados na mesma rua) viram uma bolinha só,
+        // com os números juntos, para nenhuma ficar escondida embaixo da outra.
+        fun stateOf(st: Stop) = when {
+            st.id == nextStopId -> "next"
+            st.status == StopStatus.DELIVERED -> "done"
+            st.status == StopStatus.SKIPPED -> "skip"
+            st.precision == GeoPrecision.APPROX -> "approx"
+            else -> "pending"
+        }
+        val priority = listOf("next", "approx", "pending", "skip", "done")
+        val groups = mutableListOf<MutableList<Stop>>()
+        for (st in stops.filter { it.hasLocation }) {
+            val g = groups.firstOrNull { grp ->
+                io.github.brunodalla.rotalivre.geo.GeoMath.distance(
+                    LatLon(grp[0].lat!!, grp[0].lon!!), LatLon(st.lat!!, st.lon!!)
+                ) < 12.0
+            }
+            if (g != null) g += st else groups += mutableListOf(st)
+        }
+        val features = groups.map { grp ->
+            val main = grp.minBy { priority.indexOf(stateOf(it)) }
+            val label = grp.sortedBy { priority.indexOf(stateOf(it)) }.joinToString("·") { it.mainLabel }
+            val state = stateOf(main)
+            Feature.fromGeometry(Point.fromLngLat(main.lon!!, main.lat!!)).apply {
+                addStringProperty("id", main.id)
+                addStringProperty("label", label)
+                addStringProperty("state", state)
+                addNumberProperty("r", ((if (label.length <= 2) 13f else 11f + label.length * 2.2f).coerceAtMost(30f)) + (if (state == "next") 4f else 0f))
+                addNumberProperty("size", if (label.length <= 3) 12f else 10.5f)
             }
         }
         s.getSourceAs<GeoJsonSource>(SRC_STOPS)?.setGeoJson(FeatureCollection.fromFeatures(features))
@@ -252,9 +268,7 @@ private fun setupLayers(s: Style) {
     )
     s.addLayer(
         CircleLayer("paradas-circulo", SRC_STOPS).withProperties(
-            PropertyFactory.circleRadius(
-                Expression.match(Expression.get("state"), Expression.literal(13f), Expression.stop("next", 18f))
-            ),
+            PropertyFactory.circleRadius(Expression.get("r")),
             PropertyFactory.circleColor(
                 Expression.match(
                     Expression.get("state"), Expression.color(Color.parseColor("#1F7A3A")),
@@ -272,7 +286,7 @@ private fun setupLayers(s: Style) {
         SymbolLayer("paradas-numero", SRC_STOPS).withProperties(
             PropertyFactory.textField(Expression.get("label")),
             PropertyFactory.textFont(arrayOf("Noto Sans Bold")),
-            PropertyFactory.textSize(12f),
+            PropertyFactory.textSize(Expression.get("size")),
             PropertyFactory.textColor(Color.WHITE),
             PropertyFactory.textAllowOverlap(true),
             PropertyFactory.textIgnorePlacement(true),

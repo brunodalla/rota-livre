@@ -19,6 +19,35 @@ class Storage(context: Context) {
         tmp.renameTo(routeFile)
     }
 
+    // ---- Endereços aprendidos (posição real marcada por você ou registrada na entrega)
+    private val learnedFile = File(context.filesDir, "enderecos_aprendidos.json")
+    private val learned: JSONObject by lazy {
+        runCatching { JSONObject(learnedFile.readText()) }.getOrDefault(JSONObject())
+    }
+
+    /**
+     * No Brasil o CEP já identifica a rua (ou o trecho dela), então CEP + número identifica o endereço,
+     * mesmo que a leitura do print erre um acento no nome da rua.
+     */
+    private fun addressKey(stop: Stop): String {
+        val cep = stop.cep.filter(Char::isDigit)
+        val number = io.github.brunodalla.rotalivre.ocr.ListParser.normalize(stop.number).replace(" ", "")
+        return if (cep.length == 8 && number.isNotBlank()) "$cep|$number"
+        else io.github.brunodalla.rotalivre.ocr.ListParser.normalize("${stop.street} ${stop.number}")
+    }
+
+    fun learnedLocation(stop: Stop): Pair<Double, Double>? {
+        val o = learned.optJSONObject(addressKey(stop)) ?: return null
+        return o.getDouble("lat") to o.getDouble("lon")
+    }
+
+    fun learn(stop: Stop, lat: Double, lon: Double) {
+        learned.put(addressKey(stop), JSONObject().put("lat", lat).put("lon", lon).put("t", System.currentTimeMillis()))
+        runCatching { learnedFile.writeText(learned.toString()) }
+    }
+
+    fun learnedCount(): Int = learned.length()
+
     fun loadSettings() = Settings(
         mapboxToken = prefs.getString("mapboxToken", "") ?: "",
         valhallaUrl = prefs.getString("valhallaUrl", Settings.DEFAULT_VALHALLA) ?: Settings.DEFAULT_VALHALLA,

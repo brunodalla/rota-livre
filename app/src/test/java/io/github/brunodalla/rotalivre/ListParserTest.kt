@@ -122,4 +122,50 @@ class ListParserTest {
         assertEquals("25.1", r[0].label)
         assertEquals("Rua Angelo Mulinari - E", r[0].street)
     }
+
+    @Test
+    fun ignoraBarraDeNotificacaoECabecalho() {
+        y = 0
+        val statusTop = y
+        val lines = listOf(
+            OcrLine("9:26", 25, statusTop, 70, statusTop + 20),
+            OcrLine("Vo 50,tl 51", 420, statusTop, 580, statusTop + 20),
+        ).also { y += 40 } + listOf(
+            line("11 de 52 paradas visitadas", left = 22),
+            line("44 unidades no veículo", left = 22),
+        ) + run {
+            val boxTop = y
+            listOf(
+                OcrLine("22", 55, boxTop, 75, boxTop + 25),
+                line("Rua Moacir Moro - E 572 ©"),
+                line("Efapi, CEP 89809725"),
+                line("Entrega 1 unidade | ETIQUETA #A-22..."),
+                line("Estou chegando"),
+            )
+        }
+        val r = ListParser.parse(lines, 610)
+        assertEquals(1, r.size)
+        assertEquals("22", r[0].label)
+        assertEquals("Rua Moacir Moro - E", r[0].street)
+        assertEquals("572", r[0].number)
+        assertEquals("Efapi", r[0].complement)
+    }
+
+    @Test
+    fun ignoraLixoSemCabecalho() {
+        // Mesmo se a barra de status não for reconhecida, o lixo acima do quadrado é descartado
+        y = 0
+        val lines = listOf(line("Vo 50,tl 51", left = 420), line("algo 12 qualquer", left = 300)) + run {
+            val boxTop = y
+            listOf(
+                OcrLine("22", 55, boxTop, 75, boxTop + 25),
+                line("Rua Moacir Moro - E 572"),
+                line("Efapi, CEP 89809725"),
+                line("Entrega 1 unidade | ETIQUETA #A-22..."),
+            )
+        }
+        val r = ListParser.parse(lines, 610)
+        assertEquals("Rua Moacir Moro - E", r.single().street)
+        assertEquals("Efapi", r.single().complement)
+    }
 }

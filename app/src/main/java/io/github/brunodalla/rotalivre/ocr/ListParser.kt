@@ -50,6 +50,14 @@ object ListParser {
         "paradas visitadas", "unidades no veículo", "unidades no veiculo",
         "início", "inicio", "disponíveis", "disponiveis", "agendados", "entregue", "não entregue",
     )
+    // Cabeçalho do app e barra de notificação do celular: separam cartões onde quer que apareçam
+    private val boundaryContains = listOf("paradas visitadas", "unidades no veículo", "unidades no veiculo")
+    private val statusBarTime = Regex("""^\s*\d{1,2}:\d{2}(\s|$)""")
+    // Palavras que começam um nome de rua
+    private val streetStart = Regex(
+        """^\s*(rua|r\.|avenida|av\.?|travessa|tv\.?|rodovia|rod\.?|estrada|est\.?|alameda|al\.?|servid[aã]o|pra[cç]a|linha|beco|largo|via|viela|caminho|loteamento|condom[ií]nio|quadra|vila|marginal|acesso)\b""",
+        RegexOption.IGNORE_CASE,
+    )
     // Linhas que aparecem dentro do cartão mas não interessam
     private val ignoredPrefixes = listOf("com horário", "com horario", "aberto 24", "fechado")
 
@@ -77,6 +85,8 @@ object ListParser {
     private fun isBoundary(text: String): Boolean {
         val t = text.trim().lowercase()
         if (timeWindowRegex.containsMatchIn(t)) return true
+        if (statusBarTime.containsMatchIn(t)) return true
+        if (boundaryContains.any { t.contains(it) }) return true
         return boundaryPrefixes.any { t.startsWith(it) }
     }
 
@@ -92,6 +102,11 @@ object ListParser {
         val boxLimit = (imageWidth * 0.20).toInt()
         var box = cardLines.firstOrNull { boxRegex.matches(it.text) && it.left < boxLimit }
         var content = cardLines.filter { it !== box }
+        if (box != null) {
+            // Tudo que está acima do quadrado é de outro lugar da tela (ex.: barra de notificação)
+            val limit = box.top - (box.bottom - box.top)
+            content = content.filter { it.bottom >= limit }
+        }
         if (box == null) {
             // Às vezes a leitura junta o número do quadrado com a rua: "21 Rua Fulano 139"
             val first = content.first()
@@ -101,6 +116,11 @@ object ListParser {
                 content = listOf(first.copy(text = m.groupValues[2])) + content.drop(1)
             }
         }
+
+        // A rua começa na linha que tem "Rua", "Avenida" etc. Linhas antes disso são lixo.
+        val streetIdx = content.indexOfFirst { streetStart.containsMatchIn(it.text.trimStart('-', '–', '—', ' ')) }
+        if (streetIdx > 0) content = content.drop(streetIdx)
+        if (content.isEmpty()) return null
 
         // 2. A linha do CEP (os 8 dígitos podem ter caído na linha de baixo).
         val cepIdx = content.indexOfFirst { cepWordRegex.containsMatchIn(it.text) }

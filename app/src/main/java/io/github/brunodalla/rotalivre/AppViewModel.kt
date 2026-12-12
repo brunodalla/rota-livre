@@ -171,12 +171,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             todo.forEachIndexed { i, s ->
                 busy = "Localizando endereços ${i + 1} de ${todo.size}…"
                 val current = route.stops.firstOrNull { it.id == s.id } ?: return@forEachIndexed
+                storage.learnedLocation(current)?.let { (lat, lon) ->
+                    updateStop(current.copy(lat = lat, lon = lon, precision = GeoPrecision.EXACT, source = "memória do app (entrega anterior)"))
+                    near = LatLon(lat, lon)
+                    return@forEachIndexed
+                }
                 val g = withContext(Dispatchers.IO) { runCatching { geocoder.geocode(current, near) }.getOrNull() }
                 if (g != null) {
                     updateStop(g)
                     if (g.lat != null && g.lon != null) near = LatLon(g.lat, g.lon)
                 }
             }
+            discardFarApprox()
             busy = null
             geocoder.mapboxError?.let {
                 message = "O Mapbox recusou a consulta: $it. Confira a chave em Configurações."
@@ -192,6 +198,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
         }
+    }
+
+    /**
+     * Um ponto "aproximado" a vários km das outras paradas quase sempre é a rua errada
+     * (outra cidade, outro bairro). Melhor deixar sem local e pedir para marcar no mapa.
+     */
+    private fun discardFarApprox() {
+        val located = route.stops.filter { it.hasLocation }
+        if (located.size < 4) return
+        val medLat = located.map { it.lat!! }.sorted()[located.size / 2]
+        val medLon = located.map { it.lon!! }.sorted()[located.size / 2]
+        val center = LatLon(medLat, medLon)
+        val far = route.stops.filter {
+            it.precision == GeoPrecision.APPROX && it.hasLocation &&
+                io.github.brunodalla.rotalivre.geo.GeoMath.distance(center, LatLon(it.lat!!, it.lon!!)) > 6000
+        }
+        far.forEach { updateStop(it.copy(lat = null, lon = null, precision = GeoPrecision.NONE, source = "")) }
     }
 
     // ---------------- Otimizar ----------------
@@ -320,6 +343,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun finishCurrent(status: StopStatus) {
         val stop = navStop ?: return
+        if (status == StopStatus.DELIVERED) learnFromGps(stop)
         updateStop(stop.copy(status = status))
         val next = route.stops.firstOrNull { it.status == StopStatus.PENDING && it.hasLocation }
         if (next == null) {
@@ -329,6 +353,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         } else {
             navigateTo(next)
         }
+    }
+
+    /** Você tocou em "Entregue" parado na porta: guarda essa posição para a próxima vez. */
+    private fun learnFromGps(stop: Stop) {
+        val loc = location ?: return
+        if (System.currentTimeMillis() - loc.time > 30_000) return
+        if (loc.accuracy > 35f || loc.speed > 3f) return
+        if (stop.hasLocation) {
+            val d = io.github.brunodalla.rotalivre.geo.GeoMath.distance(LatLon(stop.lat!!, stop.lon!!), LatLon(loc.latitude, loc.longitude))
+            val maxDist = if (stop.precision == GeoPrecision.APPROX || stop.precision == GeoPrecision.NONE) 600.0 else 150.0
+            if (d > maxDist) return
+        }
+        storage.learn(stop, loc.latitude, loc.longitude)
     }
 
     fun stopNavigation() {
@@ -368,6 +405,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val id = pickingStopId ?: return
         route.stops.firstOrNull { it.id == id }?.let {
             updateStop(it.copy(lat = p.lat, lon = p.lon, precision = GeoPrecision.MANUAL, source = "você"))
+            storage.learn(it, p.lat, p.lon)
         }
         pickingStopId = null
         screen = Screen.LIST
