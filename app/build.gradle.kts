@@ -27,7 +27,8 @@ android {
                 storeFile = file(keystorePath)
                 storePassword = System.getenv("SIGNING_STORE_PASSWORD")
                 keyAlias = System.getenv("SIGNING_KEY_ALIAS")
-                keyPassword = System.getenv("SIGNING_KEY_PASSWORD")
+                // Chave PKCS12: a senha da chave é sempre igual à do cofre.
+                keyPassword = System.getenv("SIGNING_STORE_PASSWORD")
             }
         }
     }
