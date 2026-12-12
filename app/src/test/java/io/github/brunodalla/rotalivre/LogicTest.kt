@@ -99,4 +99,14 @@ class LogicTest {
         assertFalse(Updater.isNewer("0.1.5", "0.1.5"))
         assertFalse(Updater.isNewer("0.1.4", "0.1.5"))
     }
+
+    @Test
+    fun reconheceNomeDeCondominio() {
+        val g = io.github.brunodalla.rotalivre.geo.Geocoder("", "", "")
+        assertEquals("Condomínio Residencial Soneto", g.placeName("Condomínio Residencial Soneto", "Rua Angelo Francisco Gatto"))
+        assertEquals("Condomínio Tri Hotel Smart Chapecó", g.placeName("Condomínio Tri Hotel Smart Chapecó", "Rua Arlindo Debus"))
+        assertEquals(null, g.placeName("Condomínio Rua Moacir Moro D", "Rua Moacir Moro - D")) // genérico
+        assertEquals(null, g.placeName("Efapi", "Rua Moacir Moro - E"))                        // só o bairro
+        assertEquals(null, g.placeName("Casa Sim Nome", "Rua Angelo Mulinari - E"))
+    }
 }

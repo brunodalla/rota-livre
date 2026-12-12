@@ -29,6 +29,72 @@ class Geocoder(
         private set
 
     suspend fun geocode(stop: Stop, near: LatLon?): Stop {
+        val byAddress = geocodeAddress(stop, near)
+        val place = placeName(byAddress.complement, byAddress.street) ?: return byAddress
+        val anchor = if (byAddress.lat != null && byAddress.lon != null) LatLon(byAddress.lat, byAddress.lon) else near
+        val found = runCatching { findPlace(place, byAddress, anchor) }.getOrNull() ?: return byAddress
+        return byAddress.copy(lat = found.lat, lon = found.lon, precision = GeoPrecision.EXACT, source = "$place (mapa)")
+    }
+
+    // ---------- Condomínio / residencial / edifício pelo nome ----------
+
+    private val placeRegex = Regex(
+        """^(condom[ií]nio|residencial|edif[ií]cio|ed\.|hotel|pr[eé]dio|conjunto|village|vila|torre|bloco)\b""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    /** "Condomínio Residencial Soneto" → nome para procurar no mapa. Nomes genéricos ("Condomínio Rua X") são ignorados. */
+    fun placeName(complement: String, street: String): String? {
+        val c = complement.trim()
+        if (!placeRegex.containsMatchIn(c)) return null
+        val n = ListParser.normalize(c)
+        val streetCore = ListParser.normalize(street).removePrefix("rua ").removePrefix("avenida ").trim()
+        if (streetCore.length > 3 && n.contains(streetCore)) return null
+        if (n.split(" ").size < 2) return null
+        return c
+    }
+
+    private fun placeVariants(name: String): List<String> {
+        val stripped = name.replace(Regex("""^condom[ií]nio\s+""", RegexOption.IGNORE_CASE), "")
+        return listOf(name, stripped).distinct().filter { ListParser.normalize(it).split(" ").size >= 2 }
+    }
+
+    /** Procura o condomínio perto do endereço (até 1 km). Primeiro OpenStreetMap, depois Mapbox (se tiver chave). */
+    private suspend fun findPlace(name: String, stop: Stop, anchor: LatLon?): LatLon? {
+        val maxDist = 1000.0
+        fun near(p: LatLon) = anchor == null || GeoMath.distance(anchor, p) <= maxDist
+
+        for (v in placeVariants(name)) {
+            val q = listOf(v, stop.city, stop.uf).filter { it.isNotBlank() }.joinToString(", ")
+            var params = "q=" + enc(q)
+            if (anchor != null) {
+                val d = 0.015
+                params += "&viewbox=${anchor.lon - d},${anchor.lat + d},${anchor.lon + d},${anchor.lat - d}&bounded=1"
+            }
+            val r = runCatching { nominatimQuery(params) }.getOrNull() ?: continue
+            val p = LatLon(r.getString("lat").toDouble(), r.getString("lon").toDouble())
+            if (near(p) && ListParser.similarity(r.optString("name"), v) >= 0.6) return p
+        }
+
+        if (mapboxToken.isNotBlank() && anchor != null) {
+            for (v in placeVariants(name)) {
+                val url = "https://api.mapbox.com/search/searchbox/v1/forward?q=" + enc("$v, ${stop.city}") +
+                    "&country=BR&language=pt&limit=1&types=poi,address" +
+                    "&proximity=${anchor.lon},${anchor.lat}&access_token=" + enc(mapboxToken)
+                val json = runCatching { Http.get(url) }.getOrNull() ?: continue
+                val features = JSONObject(json).optJSONArray("features") ?: continue
+                if (features.length() == 0) continue
+                val f = features.getJSONObject(0)
+                val props = f.optJSONObject("properties") ?: JSONObject()
+                val c = f.getJSONObject("geometry").getJSONArray("coordinates")
+                val p = LatLon(c.getDouble(1), c.getDouble(0))
+                if (near(p) && ListParser.similarity(props.optString("name"), v) >= 0.6) return p
+            }
+        }
+        return null
+    }
+
+    private suspend fun geocodeAddress(stop: Stop, near: LatLon?): Stop {
         val cepInfo = lookupCep(stop.cep)
         val city = cepInfo?.city?.ifBlank { null } ?: stop.city.ifBlank { defaultCity }
         val uf = cepInfo?.uf?.ifBlank { null } ?: stop.uf.ifBlank { defaultUf }
