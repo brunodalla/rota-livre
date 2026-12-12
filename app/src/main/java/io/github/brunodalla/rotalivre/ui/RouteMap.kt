@@ -48,6 +48,7 @@ import org.maplibre.geojson.Point
 private const val SRC_ROUTE = "rota-src"
 private const val SRC_STOPS = "paradas-src"
 private const val SRC_PICK = "escolha-src"
+private const val SRC_DONE = "rota-feita-src"
 
 /**
  * Mapa (MapLibre + OpenFreeMap, grátis e sem chave) com as paradas numeradas,
@@ -61,6 +62,8 @@ fun RouteMap(
     routeShape: List<LatLon>?,
     following: Boolean,
     followLocation: android.location.Location? = null,
+    progress: Pair<Int, LatLon>? = null,
+    tilt3d: Boolean = false,
     recenterKey: Int = 0,
     pickedPoint: LatLon? = null,
     onMapClick: ((LatLon) -> Unit)? = null,
@@ -174,16 +177,30 @@ fun RouteMap(
         }
     }
 
-    // Atualiza linha da rota
-    LaunchedEffect(style, routeShape) {
+    // Linha da rota: o que falta em azul, o que já passou em cinza
+    LaunchedEffect(style, routeShape, progress) {
         val s = style ?: return@LaunchedEffect
         val src = s.getSourceAs<GeoJsonSource>(SRC_ROUTE) ?: return@LaunchedEffect
+        val done = s.getSourceAs<GeoJsonSource>(SRC_DONE)
         val shape = routeShape
+        val empty = FeatureCollection.fromFeatures(emptyList())
         if (shape == null || shape.size < 2) {
-            src.setGeoJson(FeatureCollection.fromFeatures(emptyList()))
+            src.setGeoJson(empty)
+            done?.setGeoJson(empty)
+            return@LaunchedEffect
+        }
+        fun line(points: List<LatLon>) =
+            FeatureCollection.fromFeature(Feature.fromGeometry(LineString.fromLngLats(points.map { Point.fromLngLat(it.lon, it.lat) })))
+        val p = progress
+        if (p == null) {
+            src.setGeoJson(line(shape))
+            done?.setGeoJson(empty)
         } else {
-            val line = LineString.fromLngLats(shape.map { Point.fromLngLat(it.lon, it.lat) })
-            src.setGeoJson(FeatureCollection.fromFeature(Feature.fromGeometry(line)))
+            val seg = p.first.coerceIn(0, shape.size - 2)
+            val passed = shape.subList(0, seg + 1) + p.second
+            val ahead = listOf(p.second) + shape.subList(seg + 1, shape.size)
+            done?.setGeoJson(if (passed.size >= 2) line(passed) else empty)
+            src.setGeoJson(if (ahead.size >= 2) line(ahead) else empty)
         }
     }
 
@@ -211,7 +228,7 @@ fun RouteMap(
             }
         }
     }
-    LaunchedEffect(style, following, followPaused, followLocation, recenterKey) {
+    LaunchedEffect(style, following, followPaused, followLocation, recenterKey, tilt3d) {
         val m = map ?: return@LaunchedEffect
         if (style == null) return@LaunchedEffect
         val loc = followLocation
@@ -221,7 +238,7 @@ fun RouteMap(
             val pos = CameraPosition.Builder()
                 .target(LatLng(loc.latitude, loc.longitude))
                 .zoom(17.0)
-                .tilt(50.0)
+                .tilt(if (tilt3d) 50.0 else 0.0)
                 .bearing(bearing)
                 .build()
             val firstTime = m.cameraPosition.zoom < 10
@@ -246,10 +263,19 @@ private fun fitTo(m: MapLibreMap, points: List<LatLng>) {
 }
 
 private fun setupLayers(s: Style) {
+    s.addSource(GeoJsonSource(SRC_DONE, FeatureCollection.fromFeatures(emptyList())))
     s.addSource(GeoJsonSource(SRC_ROUTE, FeatureCollection.fromFeatures(emptyList())))
     s.addSource(GeoJsonSource(SRC_STOPS, FeatureCollection.fromFeatures(emptyList())))
     s.addSource(GeoJsonSource(SRC_PICK, FeatureCollection.fromFeatures(emptyList())))
 
+    s.addLayer(
+        LineLayer("rota-feita", SRC_DONE).withProperties(
+            PropertyFactory.lineColor(Color.parseColor("#9AA3AD")),
+            PropertyFactory.lineWidth(7f),
+            PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+            PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+        )
+    )
     s.addLayer(
         LineLayer("rota-borda", SRC_ROUTE).withProperties(
             PropertyFactory.lineColor(Color.parseColor("#0B4F8A")),

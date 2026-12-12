@@ -109,4 +109,18 @@ class LogicTest {
         assertEquals(null, g.placeName("Efapi", "Rua Moacir Moro - E"))                        // só o bairro
         assertEquals(null, g.placeName("Casa Sim Nome", "Rua Angelo Mulinari - E"))
     }
+
+    @Test
+    fun rotatoriaEmPortugues() {
+        val m = org.json.JSONObject()
+            .put("type", 26)
+            .put("instruction", "Enter the roundabout and take the 3ª exit onto Rua Aquiles Tomazelli - D.")
+            .put("roundabout_exit_count", 3)
+            .put("street_names", org.json.JSONArray().put("Rua Aquiles Tomazelli - D"))
+        val (full, short) = io.github.brunodalla.rotalivre.geo.PtBr.build(26, m)!!
+        assertEquals("Na rotatória, pegue a 3ª saída para Rua Aquiles Tomazelli - D.", full)
+        assertEquals("Na rotatória, pegue a 3ª saída", short)
+        assertTrue(io.github.brunodalla.rotalivre.geo.PtBr.looksEnglish(m.getString("instruction")))
+        assertFalse(io.github.brunodalla.rotalivre.geo.PtBr.looksEnglish("Vire à esquerda para Rua Lions Club."))
+    }
 }

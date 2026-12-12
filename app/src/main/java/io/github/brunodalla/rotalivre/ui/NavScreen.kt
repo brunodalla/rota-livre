@@ -86,6 +86,8 @@ fun NavScreen(vm: AppViewModel) {
             routeShape = vm.navRoute?.shape,
             following = true,
             followLocation = vm.location,
+            progress = u?.let { it.segIndex to it.snapped },
+            tilt3d = vm.settings.tilt3d,
             recenterKey = recenter,
         )
 

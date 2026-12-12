@@ -55,6 +55,7 @@ class Storage(context: Context) {
         defaultCity = prefs.getString("defaultCity", "") ?: "",
         defaultUf = prefs.getString("defaultUf", "") ?: "",
         autoUpdate = prefs.getBoolean("autoUpdate", true),
+        tilt3d = prefs.getBoolean("tilt3d", false),
     )
 
     fun saveSettings(s: Settings) {
@@ -65,6 +66,7 @@ class Storage(context: Context) {
             .putString("defaultCity", s.defaultCity.trim())
             .putString("defaultUf", s.defaultUf.trim())
             .putBoolean("autoUpdate", s.autoUpdate)
+            .putBoolean("tilt3d", s.tilt3d)
             .apply()
     }
 }

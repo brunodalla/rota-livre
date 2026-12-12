@@ -15,6 +15,7 @@ data class NavUpdate(
     val speak: String?,               // frase para falar agora (ou nada)
     val offRoute: Boolean,            // saiu da rota: pedir rota nova
     val arrived: Boolean,             // chegou na parada
+    val segIndex: Int = 0,            // trecho do traçado onde você está
 )
 
 /**
@@ -92,7 +93,7 @@ class NavEngine(private val route: NavRoute, private val destination: LatLon) {
             }
         }
 
-        return NavUpdate(maneuver, distToMan, remaining, remainingS, snapped, speak, offRoute, arrived)
+        return NavUpdate(maneuver, distToMan, remaining, remainingS, snapped, speak, offRoute, arrived, bestSeg)
     }
 
     companion object {

@@ -19,6 +19,53 @@ data class NavRoute(
     val timeS: Double,
 )
 
+/** Frases de manobra em português, montadas a partir do tipo da manobra do Valhalla. */
+object PtBr {
+    private val englishWords = Regex("""\b(the|onto|turn|continue|keep|bear|make|head|enter|exit|take|arrive|destination|roundabout|left|right|straight|ramp|merge)\b""", RegexOption.IGNORE_CASE)
+
+    fun looksEnglish(s: String): Boolean = englishWords.findAll(s).count() >= 2
+
+    /** Devolve (frase completa, frase curta para falar de longe) ou null se o tipo não for conhecido. */
+    fun build(type: Int, m: JSONObject): Pair<String, String>? {
+        val streets = m.optJSONArray("street_names")
+        val street = if (streets != null && streets.length() > 0) streets.optString(0) else ""
+        val para = if (street.isNotBlank()) " para $street" else ""
+        val pela = if (street.isNotBlank()) " pela $street" else ""
+        val exit = m.optInt("roundabout_exit_count", 0)
+        val short: String
+        val full: String
+        when (type) {
+            1, 2, 3 -> { short = "Siga em frente"; full = "Siga em frente$pela." }
+            4, 5, 6 -> { short = "Você vai chegar ao destino"; full = "Você chegou ao destino." }
+            7, 8 -> { short = "Continue em frente"; full = "Continue$pela." }
+            9 -> { short = "Vire levemente à direita"; full = "Vire levemente à direita$para." }
+            10 -> { short = "Vire à direita"; full = "Vire à direita$para." }
+            11 -> { short = "Vire fechado à direita"; full = "Vire fechado à direita$para." }
+            12 -> { short = "Faça o retorno pela direita"; full = "Faça o retorno pela direita$para." }
+            13 -> { short = "Faça o retorno pela esquerda"; full = "Faça o retorno pela esquerda$para." }
+            14 -> { short = "Vire fechado à esquerda"; full = "Vire fechado à esquerda$para." }
+            15 -> { short = "Vire à esquerda"; full = "Vire à esquerda$para." }
+            16 -> { short = "Vire levemente à esquerda"; full = "Vire levemente à esquerda$para." }
+            17 -> { short = "Pegue o acesso em frente"; full = "Pegue o acesso em frente$para." }
+            18 -> { short = "Pegue o acesso à direita"; full = "Pegue o acesso à direita$para." }
+            19 -> { short = "Pegue o acesso à esquerda"; full = "Pegue o acesso à esquerda$para." }
+            20 -> { short = "Pegue a saída à direita"; full = "Pegue a saída à direita$para." }
+            21 -> { short = "Pegue a saída à esquerda"; full = "Pegue a saída à esquerda$para." }
+            22 -> { short = "Siga em frente"; full = "Siga em frente$pela." }
+            23 -> { short = "Mantenha-se à direita"; full = "Mantenha-se à direita$pela." }
+            24 -> { short = "Mantenha-se à esquerda"; full = "Mantenha-se à esquerda$pela." }
+            25 -> { short = "Entre na via"; full = "Entre na via$para." }
+            26 -> {
+                short = if (exit > 0) "Na rotatória, pegue a ${exit}ª saída" else "Entre na rotatória"
+                full = if (exit > 0) "Na rotatória, pegue a ${exit}ª saída$para." else "Entre na rotatória$para."
+            }
+            27 -> { short = "Saia da rotatória"; full = "Saia da rotatória$para." }
+            else -> return null
+        }
+        return full to short
+    }
+}
+
 /**
  * Cliente do Valhalla (motor de rotas de código aberto). Por padrão usa o servidor público
  * da FOSSGIS (OpenStreetMap Alemanha). As instruções já vêm em português.
@@ -102,12 +149,21 @@ class Valhalla(private val baseUrl: String) {
             val arr = leg.getJSONArray("maneuvers")
             val maneuvers = (0 until arr.length()).map { i ->
                 val m = arr.getJSONObject(i)
-                val instruction = m.optString("instruction")
+                val type = m.optInt("type")
+                var instruction = m.optString("instruction")
+                var alert = m.optString("verbal_transition_alert_instruction").ifBlank { instruction }
+                var pre = m.optString("verbal_pre_transition_instruction").ifBlank { instruction }
+                // O servidor não tem tradução de algumas frases (ex.: rotatória) e manda em inglês.
+                // Nesses casos o app monta a frase em português.
+                val local = PtBr.build(type, m)
+                if (local != null && (type == 26 || type == 27 || PtBr.looksEnglish(instruction))) instruction = local.first
+                if (local != null && (type == 26 || type == 27 || PtBr.looksEnglish(alert))) alert = local.second
+                if (local != null && (type == 26 || type == 27 || PtBr.looksEnglish(pre))) pre = local.first
                 Maneuver(
-                    type = m.optInt("type"),
+                    type = type,
                     instruction = instruction,
-                    alertText = m.optString("verbal_transition_alert_instruction").ifBlank { instruction },
-                    preText = m.optString("verbal_pre_transition_instruction").ifBlank { instruction },
+                    alertText = alert,
+                    preText = pre,
                     beginIndex = m.optInt("begin_shape_index"),
                     lengthM = m.optDouble("length", 0.0) * 1000,
                 )

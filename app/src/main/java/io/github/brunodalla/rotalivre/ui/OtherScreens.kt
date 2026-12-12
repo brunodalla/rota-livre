@@ -146,6 +146,7 @@ fun SettingsScreen(vm: AppViewModel) {
     var uf by remember { mutableStateOf(s.defaultUf) }
     var voice by remember { mutableStateOf(s.voice) }
     var autoUpdate by remember { mutableStateOf(s.autoUpdate) }
+    var tilt3d by remember { mutableStateOf(s.tilt3d) }
 
     Column(Modifier.fillMaxSize()) {
         SimpleTopBar("Configurações") { vm.screen = Screen.LIST }
@@ -153,6 +154,14 @@ fun SettingsScreen(vm: AppViewModel) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Voz nas manobras", Modifier.weight(1f), fontSize = 16.sp)
                 Switch(checked = voice, onCheckedChange = { voice = it })
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Mapa inclinado (3D) na navegação", fontSize = 16.sp)
+                    Text("Desligado: mapa visto de cima", fontSize = 12.sp, color = Color.DarkGray)
+                }
+                Switch(checked = tilt3d, onCheckedChange = { tilt3d = it })
             }
 
             Text("Cidade padrão (usada quando o CEP não resolve)", fontWeight = FontWeight.SemiBold)
@@ -187,7 +196,7 @@ fun SettingsScreen(vm: AppViewModel) {
 
             Spacer(Modifier.height(8.dp))
             Button(
-                onClick = { vm.saveSettings(Settings(token, valhalla, voice, city, uf, autoUpdate)) },
+                onClick = { vm.saveSettings(Settings(token, valhalla, voice, city, uf, autoUpdate, tilt3d)) },
                 modifier = Modifier.fillMaxWidth().height(52.dp),
             ) { Text("Salvar") }
 

@@ -104,6 +104,7 @@ data class Settings(
     val defaultCity: String = "",
     val defaultUf: String = "",
     val autoUpdate: Boolean = true,
+    val tilt3d: Boolean = false,
 ) {
     companion object {
         const val DEFAULT_VALHALLA = "https://valhalla1.openstreetmap.de"
