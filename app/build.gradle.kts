@@ -29,14 +29,6 @@ android {
                 keyAlias = System.getenv("SIGNING_KEY_ALIAS")
                 keyPassword = System.getenv("SIGNING_KEY_PASSWORD")
             }
-        } else if (file("debug.keystore").exists()) {
-            // Transição: chave antiga (pública). Será removida quando a chave oficial estiver ativa.
-            create("official") {
-                storeFile = file("debug.keystore")
-                storePassword = "android"
-                keyAlias = "androiddebugkey"
-                keyPassword = "android"
-            }
         }
     }
 

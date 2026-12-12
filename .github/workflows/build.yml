@@ -45,7 +45,8 @@ jobs:
             echo "SIGNING_KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
             echo "Usando a chave oficial."
           else
-            echo "::warning::Chave oficial ainda não configurada; usando a chave de transição."
+            echo "::error::A chave oficial (segredo SIGNING_KEYSTORE_B64) não está configurada. Nada será publicado."
+            exit 1
           fi
 
       - name: Montar APK
