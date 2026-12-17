@@ -48,6 +48,24 @@ class Storage(context: Context) {
 
     fun learnedCount(): Int = learned.length()
 
+    // ---- Tempos pelas ruas entre as paradas (para reotimizar na hora, sem internet)
+    private val matrixFile = File(context.filesDir, "matriz.json")
+
+    fun saveMatrix(ids: List<String>, m: Array<DoubleArray>) {
+        val o = JSONObject()
+        o.put("ids", org.json.JSONArray(ids))
+        o.put("m", org.json.JSONArray().apply { m.forEach { row -> put(org.json.JSONArray().apply { row.forEach { put(it.toInt()) } }) } })
+        runCatching { matrixFile.writeText(o.toString()) }
+    }
+
+    fun loadMatrix(): Pair<List<String>, Array<DoubleArray>>? = runCatching {
+        val o = JSONObject(matrixFile.readText())
+        val ids = o.getJSONArray("ids").let { a -> (0 until a.length()).map { a.getString(it) } }
+        val rows = o.getJSONArray("m")
+        val m = Array(rows.length()) { i -> rows.getJSONArray(i).let { r -> DoubleArray(r.length()) { j -> r.getDouble(j) } } }
+        ids to m
+    }.getOrNull()
+
     fun loadSettings() = Settings(
         mapboxToken = prefs.getString("mapboxToken", "") ?: "",
         valhallaUrl = prefs.getString("valhallaUrl", Settings.DEFAULT_VALHALLA) ?: Settings.DEFAULT_VALHALLA,

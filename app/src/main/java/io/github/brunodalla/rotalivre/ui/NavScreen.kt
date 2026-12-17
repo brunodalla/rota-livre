@@ -46,6 +46,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -77,6 +78,8 @@ fun NavScreen(vm: AppViewModel) {
     var recenter by remember { mutableIntStateOf(0) }
     val stop = vm.navStop
     val u = vm.navUpdate
+    val nearby = stop?.let { vm.nearbyPending(it) } ?: emptyList()
+    var selectedNearby by remember(stop?.id, nearby.size) { mutableStateOf(nearby.map { it.id }.toSet()) }
 
     Box(Modifier.fillMaxSize()) {
         RouteMap(
@@ -88,6 +91,7 @@ fun NavScreen(vm: AppViewModel) {
             followLocation = vm.location,
             progress = u?.let { it.segIndex to it.snapped },
             tilt3d = vm.settings.tilt3d,
+            onStopClick = { id -> vm.quickStopId = id },
             recenterKey = recenter,
         )
 
@@ -146,6 +150,12 @@ fun NavScreen(vm: AppViewModel) {
                         if (stop.units > 1) append(" · ${stop.units} pacotes aqui")
                     }
                     Text(info, fontSize = 14.sp, color = Color.DarkGray)
+                    if (nearby.isNotEmpty()) {
+                        Spacer(Modifier.height(8.dp))
+                        NearbyChips(nearby, selectedNearby) { id ->
+                            selectedNearby = if (id in selectedNearby) selectedNearby - id else selectedNearby + id
+                        }
+                    }
                     Spacer(Modifier.height(10.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         OutlinedButton(onClick = { vm.skipCurrent() }, modifier = Modifier.height(56.dp)) {
@@ -153,17 +163,23 @@ fun NavScreen(vm: AppViewModel) {
                             Text("Pular")
                         }
                         Button(
-                            onClick = { vm.markDelivered() },
+                            onClick = { vm.markDelivered(selectedNearby) },
                             modifier = Modifier.weight(1f).height(56.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = Green),
                         ) {
                             Icon(Icons.Filled.Check, null)
                             Spacer(Modifier.width(6.dp))
-                            Text("Entregue → próxima", fontSize = 17.sp)
+                            Text(
+                                if (selectedNearby.isEmpty()) "Entregue → próxima" else "Entregue (${selectedNearby.size + 1}) → próxima",
+                                fontSize = 17.sp,
+                            )
                         }
                     }
                 }
             }
+        }
+        if (vm.quickStopId != null) {
+            QuickStopCard(vm, Modifier.align(Alignment.BottomCenter))
         }
     }
 }

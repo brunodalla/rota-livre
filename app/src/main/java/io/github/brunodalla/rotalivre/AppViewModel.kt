@@ -220,14 +220,66 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // ---------------- Otimizar ----------------
 
     fun optimize() {
-        viewModelScope.launch {
+        viewModelScope.launch { optimizeNow() }
+    }
+
+    private var roadMatrix: Pair<Map<String, Int>, Array<DoubleArray>>? = null
+
+    private fun matrixCache(): Pair<Map<String, Int>, Array<DoubleArray>>? {
+        roadMatrix?.let { return it }
+        val loaded = storage.loadMatrix() ?: return null
+        val idx = loaded.first.withIndex().associate { it.value to it.index }
+        return (idx to loaded.second).also { roadMatrix = it }
+    }
+
+    /** Tempo de carro entre duas paradas: pelas ruas se já calculado, senão estimativa em linha reta. */
+    private fun timeBetween(a: Stop, b: Stop): Double {
+        matrixCache()?.let { (idx, m) ->
+            val i = idx[a.id]; val j = idx[b.id]
+            if (i != null && j != null && i < m.size && j < m[i].size) return m[i][j]
+        }
+        return Optimizer.straightLineTime(LatLon(a.lat!!, a.lon!!), LatLon(b.lat!!, b.lon!!))
+    }
+
+    /**
+     * Reorganiza as paradas que faltam a partir de onde você está agora.
+     * Roda no celular, sem internet, em milissegundos. Assim, se você passou direto por uma parada
+     * ou entregou fora de ordem, a próxima é sempre a melhor a partir daqui.
+     */
+    private suspend fun reorderFromHere() {
+        val done = route.stops.filter { it.status != StopStatus.PENDING }
+        val pending = route.stops.filter { it.status == StopStatus.PENDING }
+        val withLoc = pending.filter { it.hasLocation }
+        val noLoc = pending.filter { !it.hasLocation }
+        if (withLoc.size < 2) return
+        val loc = location ?: return
+        val here = LatLon(loc.latitude, loc.longitude)
+        val n = withLoc.size + 1
+        val m = withContext(Dispatchers.Default) {
+            Array(n) { i ->
+                DoubleArray(n) { j ->
+                    when {
+                        i == j -> 0.0
+                        i == 0 -> Optimizer.straightLineTime(here, LatLon(withLoc[j - 1].lat!!, withLoc[j - 1].lon!!))
+                        j == 0 -> 0.0
+                        else -> timeBetween(withLoc[i - 1], withLoc[j - 1])
+                    }
+                }
+            }
+        }
+        val order = withContext(Dispatchers.Default) { Optimizer.solve(m) }
+        saveRoute(RouteState(done + order.map { withLoc[it - 1] } + noLoc, optimized = true))
+    }
+
+    private suspend fun optimizeNow(): Boolean {
+        run {
             val done = route.stops.filter { it.status != StopStatus.PENDING }
             val pending = route.stops.filter { it.status == StopStatus.PENDING }
             val withLoc = pending.filter { it.hasLocation }
             val noLoc = pending.filter { !it.hasLocation }
             if (withLoc.size < 2) {
                 message = "Preciso de pelo menos 2 paradas localizadas para otimizar."
-                return@launch
+                return false
             }
             val start = location?.let { LatLon(it.latitude, it.longitude) }
                 ?: LatLon(withLoc.first().lat!!, withLoc.first().lon!!)
@@ -247,6 +299,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 Optimizer.straightLineMatrix(points)
             }
             busy = "Montando a melhor ordem…"
+            // Guarda os tempos entre as paradas para reotimizar durante a rota sem internet
+            val sub = Array(withLoc.size) { i -> DoubleArray(withLoc.size) { j -> matrix[i + 1][j + 1] } }
+            storage.saveMatrix(withLoc.map { it.id }, sub)
+            roadMatrix = null
             val order = withContext(Dispatchers.Default) { Optimizer.solve(matrix) }
             val ordered = order.map { withLoc[it - 1] }
             saveRoute(RouteState(done + ordered + noLoc, optimized = true))
@@ -254,6 +310,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val minutes = (Optimizer.cost(listOf(0) + order, matrix) / 60).toInt()
             if (message == null) message = "Rota otimizada: cerca de $minutes min dirigindo (sem contar as paradas)."
         }
+        return true
     }
 
     fun moveStop(id: String, delta: Int) {
@@ -269,14 +326,33 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // ---------------- Navegar ----------------
 
     fun startNavigation(stopId: String? = null) {
-        val target = stopId?.let { id -> route.stops.firstOrNull { it.id == id } }
-            ?: route.stops.firstOrNull { it.status == StopStatus.PENDING && it.hasLocation }
-        if (target == null) {
-            message = if (pendingCount == 0) "Todas as entregas feitas!" else "Nenhuma parada pendente com local no mapa."
-            return
+        viewModelScope.launch {
+            if (stopId == null && !route.optimized && route.stops.count { it.status == StopStatus.PENDING && it.hasLocation } >= 2) {
+                optimizeNow()
+            } else if (stopId == null) {
+                reorderFromHere()
+            }
+            val target = stopId?.let { id -> route.stops.firstOrNull { it.id == id } }
+                ?: route.stops.firstOrNull { it.status == StopStatus.PENDING && it.hasLocation }
+            if (target == null) {
+                message = if (pendingCount == 0) "Todas as entregas feitas!" else "Nenhuma parada pendente com local no mapa."
+                return@launch
+            }
+            if (stopId != null) moveToFrontOfPending(target.id)
+            quickStopId = null
+            screen = Screen.NAV
+            navigateTo(target)
         }
-        screen = Screen.NAV
-        navigateTo(target)
+    }
+
+    /** "Ir agora" para uma parada: ela passa a ser a próxima da lista. */
+    private fun moveToFrontOfPending(id: String) {
+        val list = route.stops.toMutableList()
+        val s = list.firstOrNull { it.id == id } ?: return
+        list.remove(s)
+        val firstPending = list.indexOfFirst { it.status == StopStatus.PENDING }.let { if (it < 0) list.size else it }
+        list.add(firstPending, s)
+        saveRoute(route.copy(stops = list))
     }
 
     private fun navigateTo(stop: Stop) {
@@ -338,20 +414,46 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
     private var previousArrived: String? = null
 
-    fun markDelivered() = finishCurrent(StopStatus.DELIVERED)
+    fun markDelivered(alsoDelivered: Set<String> = emptySet()) = finishCurrent(StopStatus.DELIVERED, alsoDelivered)
     fun skipCurrent() = finishCurrent(StopStatus.SKIPPED)
 
-    private fun finishCurrent(status: StopStatus) {
+    /** Paradas pendentes a poucos metros de uma parada (ex.: do outro lado da rua). */
+    fun nearbyPending(stop: Stop, meters: Double = 60.0): List<Stop> {
+        if (!stop.hasLocation) return emptyList()
+        val p = LatLon(stop.lat!!, stop.lon!!)
+        return route.stops.filter {
+            it.id != stop.id && it.status == StopStatus.PENDING && it.hasLocation &&
+                io.github.brunodalla.rotalivre.geo.GeoMath.distance(p, LatLon(it.lat!!, it.lon!!)) <= meters
+        }
+    }
+
+    // Cartão rápido ao tocar numa parada do mapa
+    var quickStopId by mutableStateOf<String?>(null)
+
+    fun quickDeliver(ids: Collection<String>) {
+        val current = navStopId
+        val others = ids.filter { it != current }.toSet()
+        others.forEach { id -> route.stops.firstOrNull { it.id == id }?.let { updateStop(it.copy(status = StopStatus.DELIVERED)) } }
+        quickStopId = null
+        if (current != null && current in ids) markDelivered()
+        else if (others.isNotEmpty()) message = "${others.size} marcada(s) como entregue."
+    }
+
+    private fun finishCurrent(status: StopStatus, alsoDelivered: Set<String> = emptySet()) {
         val stop = navStop ?: return
         if (status == StopStatus.DELIVERED) learnFromGps(stop)
         updateStop(stop.copy(status = status))
-        val next = route.stops.firstOrNull { it.status == StopStatus.PENDING && it.hasLocation }
-        if (next == null) {
-            stopNavigation()
-            message = "Fim da rota! ${deliveredCount} entregas feitas."
-            voice.say("Fim da rota.")
-        } else {
-            navigateTo(next)
+        alsoDelivered.forEach { id -> route.stops.firstOrNull { it.id == id && it.status == StopStatus.PENDING }?.let { updateStop(it.copy(status = StopStatus.DELIVERED)) } }
+        viewModelScope.launch {
+            reorderFromHere()
+            val next = route.stops.firstOrNull { it.status == StopStatus.PENDING && it.hasLocation }
+            if (next == null) {
+                stopNavigation()
+                message = "Fim da rota! ${deliveredCount} entregas feitas."
+                voice.say("Fim da rota.")
+            } else {
+                navigateTo(next)
+            }
         }
     }
 

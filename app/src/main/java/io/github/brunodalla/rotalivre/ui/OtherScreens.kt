@@ -60,6 +60,9 @@ fun AppRoot(vm: AppViewModel) {
             Screen.SETTINGS -> SettingsScreen(vm)
             Screen.PICK_LOCATION -> PickLocationScreen(vm)
         }
+        if (vm.screen != Screen.LIST) {
+            vm.editingStopId?.let { id -> vm.route.stops.firstOrNull { it.id == id }?.let { EditStopDialog(vm, it) } }
+        }
         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = 140.dp))
         vm.updateInfo?.let { info ->
             if (vm.screen != Screen.NAV) {
@@ -97,8 +100,9 @@ fun MapScreen(vm: AppViewModel) {
                 nextStopId = null,
                 routeShape = null,
                 following = false,
-                onStopClick = { id -> vm.screen = Screen.LIST; vm.editingStopId = id },
+                onStopClick = { id -> vm.quickStopId = id },
             )
+            if (vm.quickStopId != null) QuickStopCard(vm, Modifier.align(Alignment.BottomCenter))
         }
         Text(
             "Verde: localizada · Amarelo: aproximada · Cinza: entregue. Toque numa parada para editar.",
