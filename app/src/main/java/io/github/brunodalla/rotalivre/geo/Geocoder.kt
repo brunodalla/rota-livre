@@ -31,7 +31,10 @@ class Geocoder(
     suspend fun geocode(stop: Stop, near: LatLon?): Stop {
         val byAddress = geocodeAddress(stop, near)
         val place = placeName(byAddress.complement, byAddress.street) ?: return byAddress
-        val anchor = if (byAddress.lat != null && byAddress.lon != null) LatLon(byAddress.lat, byAddress.lon) else near
+        // O condomínio só é usado se estiver pertinho do endereço achado pela rua e número.
+        // Nunca procura perto da sua posição do GPS.
+        if (byAddress.lat == null || byAddress.lon == null) return byAddress
+        val anchor = LatLon(byAddress.lat, byAddress.lon)
         val found = runCatching { findPlace(place, byAddress, anchor) }.getOrNull() ?: return byAddress
         return byAddress.copy(lat = found.lat, lon = found.lon, precision = GeoPrecision.EXACT, source = "$place (mapa)")
     }
@@ -61,7 +64,7 @@ class Geocoder(
 
     /** Procura o condomínio perto do endereço (até 1 km). Primeiro OpenStreetMap, depois Mapbox (se tiver chave). */
     private suspend fun findPlace(name: String, stop: Stop, anchor: LatLon?): LatLon? {
-        val maxDist = 1000.0
+        val maxDist = 400.0
         fun near(p: LatLon) = anchor == null || GeoMath.distance(anchor, p) <= maxDist
 
         for (v in placeVariants(name)) {
@@ -154,7 +157,6 @@ class Geocoder(
         val houseNumber = stop.number.takeWhile { it.isDigit() }.ifBlank { stop.number }
         val common = buildString {
             append("&country=br&language=pt&limit=1&types=address,street")
-            if (near != null) append("&proximity=${near.lon},${near.lat}")
             append("&access_token=").append(enc(mapboxToken))
         }
         // 1) Pesquisa estruturada (campo a campo), mais precisa
@@ -167,19 +169,19 @@ class Geocoder(
             if (stop.uf.isNotBlank()) append("&region=").append(enc(stop.uf))
             append(common)
         }
-        val first = parseMapbox(Http.get(structured))
+        val first = parseMapbox(Http.get(structured), stop)
         if (first?.second == GeoPrecision.EXACT) return first
         // 2) Texto livre
         val q = listOf("${stop.street} ${stop.number}", cepFmt, stop.city, stop.uf, "Brasil")
             .filter { it.isNotBlank() }.joinToString(", ")
-        val second = parseMapbox(Http.get("https://api.mapbox.com/search/geocode/v6/forward?q=" + enc(q) + common))
+        val second = parseMapbox(Http.get("https://api.mapbox.com/search/geocode/v6/forward?q=" + enc(q) + common), stop)
         return when {
             second?.second == GeoPrecision.EXACT -> second
             else -> first ?: second
         }
     }
 
-    private fun parseMapbox(json: String): Pair<LatLon, GeoPrecision>? {
+    private fun parseMapbox(json: String, stop: Stop): Pair<LatLon, GeoPrecision>? {
         val features = JSONObject(json).optJSONArray("features") ?: return null
         if (features.length() == 0) return null
         val f = features.getJSONObject(0)
@@ -187,8 +189,32 @@ class Geocoder(
         val props = f.optJSONObject("properties") ?: JSONObject()
         val type = props.optString("feature_type")
         val confidence = props.optJSONObject("match_code")?.optString("confidence") ?: ""
-        val prec = if (type == "address" && confidence != "low") GeoPrecision.EXACT else GeoPrecision.APPROX
+        val context = props.optJSONObject("context") ?: JSONObject()
+
+        // Cidade errada: descarta.
+        val place = context.optJSONObject("place")?.optString("name").orEmpty()
+        if (stop.city.isNotBlank() && place.isNotBlank() && ListParser.similarity(place, stop.city) < 0.7) return null
+
+        // A rua do resultado tem que parecer a rua do print.
+        val resultStreet = context.optJSONObject("street")?.optString("name")?.ifBlank { null }
+            ?: props.optString("name")
+        val streetOk = streetMatches(resultStreet, stop.street)
+        if (!streetOk && type == "street") return null
+        val prec = if (type == "address" && confidence != "low" && streetOk) GeoPrecision.EXACT else GeoPrecision.APPROX
         return LatLon(coords.getDouble(1), coords.getDouble(0)) to prec
+    }
+
+    /** Compara nomes de rua sem o "Rua/Avenida", sem o "- D/- E" e sem números. */
+    private fun streetMatches(a: String, b: String): Boolean {
+        fun core(s: String) = ListParser.normalize(s)
+            .replace(Regex("""^(rua|r|avenida|av|travessa|tv|rodovia|estrada|alameda|servidao)\s+"""), "")
+            .replace(Regex("""\s+[de]$"""), "")
+            .replace(Regex("""\d+"""), "")
+            .trim()
+        val x = core(a)
+        val y = core(b)
+        if (x.isEmpty() || y.isEmpty()) return false
+        return x.contains(y) || y.contains(x) || ListParser.similarity(x, y) >= 0.6
     }
 
     // ---------- Nominatim (OpenStreetMap, grátis) ----------
@@ -224,7 +250,9 @@ class Geocoder(
         // 1) rua + número
         if (houseNumber.isNotBlank()) {
             for (v in variants) {
-                val r = nominatimQuery("street=" + enc("$houseNumber $v") + cityPart) ?: continue
+                val r = nominatimQuery("street=" + enc("$houseNumber $v") + cityPart + "&addressdetails=1") ?: continue
+                val road = r.optJSONObject("address")?.optString("road").orEmpty()
+                if (road.isNotBlank() && !streetMatches(road, v)) continue
                 val exact = r.optString("addresstype") in setOf("building", "house", "place") ||
                     r.optString("type") in setOf("house", "building")
                 return LatLon(r.getString("lat").toDouble(), r.getString("lon").toDouble()) to
