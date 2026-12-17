@@ -146,7 +146,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } else {
                 "$added paradas novas (${merged.size} no total). Confira se não faltou nenhuma."
             }
-            geocodeMissing()
+            geocodeMissing(autoOptimize = true)
         }
     }
 
@@ -161,7 +161,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Acha a coordenada das paradas que ainda não têm. */
-    fun geocodeMissing(force: Boolean = false) {
+    fun geocodeMissing(force: Boolean = false, autoOptimize: Boolean = false) {
         viewModelScope.launch {
             val geocoder = Geocoder(settings.mapboxToken, settings.defaultCity, settings.defaultUf)
             val todo = route.stops.filter {
@@ -184,6 +184,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             discardFarApprox()
             busy = null
+            if (autoOptimize && screen != Screen.NAV &&
+                route.stops.count { it.status == StopStatus.PENDING && it.hasLocation } >= 2
+            ) {
+                optimizeNow()
+                busy = null
+            }
             geocoder.mapboxError?.let {
                 message = "O Mapbox recusou a consulta: $it. Confira a chave em Configurações."
                 return@launch
@@ -435,8 +441,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val others = ids.filter { it != current }.toSet()
         others.forEach { id -> route.stops.firstOrNull { it.id == id }?.let { updateStop(it.copy(status = StopStatus.DELIVERED)) } }
         quickStopId = null
-        if (current != null && current in ids) markDelivered()
-        else if (others.isNotEmpty()) message = "${others.size} marcada(s) como entregue."
+        if (current != null && current in ids) {
+            markDelivered()
+        } else if (others.isNotEmpty()) {
+            message = "${others.size} marcada(s) como entregue."
+            if (screen == Screen.NAV) viewModelScope.launch {
+                reorderFromHere()
+                route.stops.firstOrNull { it.status == StopStatus.PENDING && it.hasLocation }
+                    ?.let { if (it.id != navStopId) navigateTo(it) }
+            } else viewModelScope.launch { reorderFromHere() }
+        }
     }
 
     private fun finishCurrent(status: StopStatus, alsoDelivered: Set<String> = emptySet()) {
@@ -481,6 +495,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setStatus(stopId: String, status: StopStatus) {
         route.stops.firstOrNull { it.id == stopId }?.let { updateStop(it.copy(status = status)) }
+        viewModelScope.launch { reorderFromHere() }
     }
 
     // ---------------- Editar ----------------

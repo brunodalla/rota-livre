@@ -149,7 +149,7 @@ private fun EmptyState(onImport: () -> Unit, onAdd: () -> Unit) {
         Text(
             "1. No Envios Extra, abra a lista de paradas e tire um print com rolagem (ou vários prints).\n\n" +
                 "2. Toque em \"Importar prints\" e escolha as imagens. O app lê os endereços sozinho.\n\n" +
-                "3. Toque em \"Otimizar\" e depois em \"Iniciar\".",
+                "3. O app monta a melhor rota sozinho a partir de onde você está. É só tocar em \"Iniciar\".",
             fontSize = 16.sp,
         )
         Spacer(Modifier.height(28.dp))
