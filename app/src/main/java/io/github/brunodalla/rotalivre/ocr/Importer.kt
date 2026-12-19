@@ -21,33 +21,39 @@ import kotlin.coroutines.resumeWithException
  * Lê prints da lista do Envios Extra (um print normal, vários, ou um print longo com rolagem)
  * e devolve os pacotes encontrados. Tudo roda no celular, sem internet.
  */
+/** O que veio dos prints: pacotes da lista e, se houver, prints do mapa com as bolinhas numeradas. */
+data class ImportResult(val packages: List<ParsedPackage>, val maps: List<List<MapPin>>)
+
 class Importer(private val context: Context) {
 
     private val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
 
-    suspend fun readImages(uris: List<Uri>, onProgress: (Int, Int) -> Unit): List<ParsedPackage> {
+    suspend fun readImages(uris: List<Uri>, onProgress: (Int, Int) -> Unit): ImportResult {
         val all = mutableListOf<ParsedPackage>()
+        val maps = mutableListOf<List<MapPin>>()
         uris.forEachIndexed { i, uri ->
             onProgress(i + 1, uris.size)
-            all += readImage(uri)
+            val (pkgs, pins) = readImage(uri)
+            all += pkgs
+            if (MapPins.looksLikeMap(pins, pkgs.size)) maps += pins
         }
-        return all
+        return ImportResult(all, maps)
     }
 
-    private suspend fun readImage(uri: Uri): List<ParsedPackage> = withContext(Dispatchers.IO) {
+    private suspend fun readImage(uri: Uri): Pair<List<ParsedPackage>, List<MapPin>> = withContext(Dispatchers.IO) {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
         val w = bounds.outWidth
         val h = bounds.outHeight
-        if (w <= 0 || h <= 0) return@withContext emptyList()
+        if (w <= 0 || h <= 0) return@withContext emptyList<ParsedPackage>() to emptyList<MapPin>()
 
         // Print longo (com rolagem): corta em pedaços que se sobrepõem, para a leitura não perder detalhe.
         val chunkH = (w * 1.8).toInt()
         val overlap = (w * 0.7).toInt()
         if (h <= chunkH + overlap / 2) {
             val bmp = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
-                ?: return@withContext emptyList()
-            return@withContext recognize(bmp)
+                ?: return@withContext emptyList<ParsedPackage>() to emptyList<MapPin>()
+            return@withContext recognize(bmp, withPins = true)
         }
 
         val result = mutableListOf<ParsedPackage>()
@@ -60,17 +66,17 @@ class Importer(private val context: Context) {
             while (top < h) {
                 val bottom = minOf(h, top + chunkH)
                 val region = decoder.decodeRegion(Rect(0, top, w, bottom), null)
-                result += recognize(region)
+                result += recognize(region, withPins = false).first
                 region.recycle()
                 if (bottom >= h) break
                 top = bottom - overlap
             }
             decoder.recycle()
         }
-        result
+        result to emptyList<MapPin>()
     }
 
-    private suspend fun recognize(bitmap: Bitmap): List<ParsedPackage> {
+    private suspend fun recognize(bitmap: Bitmap, withPins: Boolean): Pair<List<ParsedPackage>, List<MapPin>> {
         val image = InputImage.fromBitmap(bitmap, 0)
         val text = suspendCancellableCoroutine { cont ->
             recognizer.process(image)
@@ -83,7 +89,17 @@ class Importer(private val context: Context) {
                 OcrLine(line.text, box.left, box.top, box.right, box.bottom)
             }
         }
-        return ListParser.parse(lines, bitmap.width)
+        val packages = ListParser.parse(lines, bitmap.width)
+        if (!withPins || packages.isNotEmpty()) return packages to emptyList()
+        val words = text.textBlocks.flatMap { block ->
+            block.lines.flatMap { line ->
+                line.elements.mapNotNull { el ->
+                    val box = el.boundingBox ?: return@mapNotNull null
+                    OcrLine(el.text, box.left, box.top, box.right, box.bottom)
+                }
+            }
+        }
+        return packages to MapPins.extract(lines, words, bitmap.width, bitmap.height)
     }
 
     companion object {

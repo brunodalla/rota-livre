@@ -130,11 +130,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (uris.isEmpty()) return
         viewModelScope.launch {
             val before = route.stops.size
-            val packages: List<ParsedPackage> = try {
+            val result = try {
                 importer.readImages(uris) { i, n -> busy = "Lendo print $i de $n…" }
             } catch (e: Exception) {
                 busy = null
                 message = "Não consegui ler os prints: ${e.message}"
+                return@launch
+            }
+            val packages: List<ParsedPackage> = result.packages
+            // Só prints do mapa (rota já importada antes): corrige os pontos e reorganiza
+            if (packages.isEmpty() && result.maps.isNotEmpty()) {
+                busy = null
+                message = applyMapPrints(result.maps)
+                if (screen != Screen.NAV) optimizeNow() else reorderFromHere()
+                busy = null
                 return@launch
             }
             val merged = Importer.mergeIntoStops(packages, route.stops)
@@ -146,7 +155,40 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } else {
                 "$added paradas novas (${merged.size} no total). Confira se não faltou nenhuma."
             }
-            geocodeMissing(autoOptimize = true)
+            geocodeMissingNow(autoOptimize = true, maps = result.maps)
+        }
+    }
+
+    /**
+     * Prints do mapa do app de entregas: encaixa cada print no mapa real usando as paradas que já
+     * têm local e passa todas as bolinhas para o ponto exato. Devolve a mensagem para mostrar.
+     */
+    private fun applyMapPrints(maps: List<List<io.github.brunodalla.rotalivre.ocr.MapPin>>): String {
+        var fixed = 0
+        var failed = 0
+        for (pins in maps) {
+            val byLabel = route.stops.associateBy { it.mainLabel }
+            val pairs = pins.mapNotNull { pin ->
+                val s = byLabel[pin.label] ?: return@mapNotNull null
+                if (!s.hasLocation || s.precision == GeoPrecision.NONE) return@mapNotNull null
+                (pin.x to pin.y) to LatLon(s.lat!!, s.lon!!)
+            }
+            val g = io.github.brunodalla.rotalivre.geo.Georef.fit(pairs)
+            if (g == null) { failed++; continue }
+            for (pin in pins) {
+                val s = route.stops.firstOrNull { it.mainLabel == pin.label } ?: continue
+                if (s.precision == GeoPrecision.MANUAL && s.source == "você") continue // o que você marcou vale mais
+                val p = g.toLatLon(pin.x, pin.y)
+                val updated = s.copy(lat = p.lat, lon = p.lon, precision = GeoPrecision.MANUAL, source = "mapa do app de entregas")
+                updateStop(updated)
+                storage.learn(updated, p.lat, p.lon)
+                fixed++
+            }
+        }
+        return when {
+            fixed > 0 && failed == 0 -> "$fixed paradas colocadas no ponto exato pelo print do mapa."
+            fixed > 0 -> "$fixed paradas corrigidas pelo mapa. $failed print(s) do mapa não encaixaram: use um print com mais paradas visíveis."
+            else -> "Não consegui encaixar o print do mapa. Tire o print com pelo menos 4 ou 5 paradas aparecendo, sem zoom muito perto."
         }
     }
 
@@ -162,7 +204,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Acha a coordenada das paradas que ainda não têm. */
     fun geocodeMissing(force: Boolean = false, autoOptimize: Boolean = false) {
-        viewModelScope.launch {
+        viewModelScope.launch { geocodeMissingNow(force, autoOptimize) }
+    }
+
+    private suspend fun geocodeMissingNow(
+        force: Boolean = false,
+        autoOptimize: Boolean = false,
+        maps: List<List<io.github.brunodalla.rotalivre.ocr.MapPin>> = emptyList(),
+    ) {
+        run {
             val geocoder = Geocoder(settings.mapboxToken, settings.defaultCity, settings.defaultUf)
             val todo = route.stops.filter {
                 it.precision != GeoPrecision.MANUAL && (force || !it.hasLocation)
@@ -184,6 +234,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             discardFarApprox()
             busy = null
+            val fromMap = if (maps.isNotEmpty()) applyMapPrints(maps) else null
             if (autoOptimize && screen != Screen.NAV &&
                 route.stops.count { it.status == StopStatus.PENDING && it.hasLocation } >= 2
             ) {
@@ -192,8 +243,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             geocoder.mapboxError?.let {
                 message = "O Mapbox recusou a consulta: $it. Confira a chave em Configurações."
-                return@launch
+                return
             }
+            if (fromMap != null) { message = fromMap; return }
             val missing = route.stops.count { !it.hasLocation }
             val approx = route.stops.count { it.precision == GeoPrecision.APPROX }
             if (todo.isNotEmpty()) {
