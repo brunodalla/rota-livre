@@ -123,4 +123,26 @@ class LogicTest {
         assertTrue(io.github.brunodalla.rotalivre.geo.PtBr.looksEnglish(m.getString("instruction")))
         assertFalse(io.github.brunodalla.rotalivre.geo.PtBr.looksEnglish("Vire à esquerda para Rua Lions Club."))
     }
+
+    @Test
+    fun leCoordenadaDeLinksDeMapa() {
+        val L = io.github.brunodalla.rotalivre.geo.LocationLink
+        fun check(text: String) {
+            val p = L.parse(text)!!
+            assertEquals(-27.0965, p.lat, 1e-6); assertEquals(-52.6908, p.lon, 1e-6)
+        }
+        check("geo:-27.0965,-52.6908")
+        check("geo:0,0?q=-27.0965,-52.6908(Entrega)")
+        check("google.navigation:q=-27.0965,-52.6908&mode=d")
+        check("https://www.google.com/maps/dir/?api=1&destination=-27.0965%2C-52.6908")
+        check("https://waze.com/ul?ll=-27.0965,-52.6908&navigate=yes")
+        check("Olha o local: https://www.google.com/maps/@-27.0965,-52.6908,17z")
+        assertEquals(null, L.parse("geo:0,0?q=Rua+Moacir+Moro+572"))
+    }
+
+    @Test
+    fun semNumero() {
+        assertEquals("Linha Colônia Bacia" to "SN", io.github.brunodalla.rotalivre.ocr.ListParser.splitStreetNumber("Linha Colônia Bacia SN"))
+        assertEquals("Área Rural" to "SN", io.github.brunodalla.rotalivre.ocr.ListParser.splitStreetNumber("Área Rural S/N"))
+    }
 }

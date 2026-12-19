@@ -1,6 +1,8 @@
 package io.github.brunodalla.rotalivre.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -62,6 +64,40 @@ fun AppRoot(vm: AppViewModel) {
         }
         if (vm.screen != Screen.LIST) {
             vm.editingStopId?.let { id -> vm.route.stops.firstOrNull { it.id == id }?.let { EditStopDialog(vm, it) } }
+        }
+        vm.receivedPoint?.let { p ->
+            val candidates = vm.candidatesFor(p)
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { vm.receivedPoint = null },
+                title = { Text("Ponto recebido. De qual parada é?") },
+                text = {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        if (candidates.isEmpty()) Text("Não há paradas pendentes.")
+                        candidates.forEach { s ->
+                            Row(
+                                Modifier.fillMaxWidth()
+                                    .clickable { vm.assignReceivedPoint(s.id) }
+                                    .padding(vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                NumberBadge(s.labelsText)
+                                Spacer(Modifier.width(10.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(s.addressLine, fontWeight = FontWeight.SemiBold)
+                                    val dist = if (s.hasLocation) io.github.brunodalla.rotalivre.geo.GeoMath.distance(p, LatLon(s.lat!!, s.lon!!)) else null
+                                    Text(
+                                        (if (s.id == vm.navStopId) "indo para esta agora · " else "") +
+                                            (dist?.let { "o app tinha marcado a ${io.github.brunodalla.rotalivre.nav.NavEngine.formatDistance(it)} daqui" } ?: "sem local no app"),
+                                        fontSize = 12.sp, color = Color.DarkGray,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {},
+                dismissButton = { androidx.compose.material3.TextButton(onClick = { vm.receivedPoint = null }) { Text("Cancelar") } },
+            )
         }
         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = 140.dp))
         vm.updateInfo?.let { info ->

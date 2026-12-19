@@ -62,6 +62,17 @@ class MainActivity : ComponentActivity() {
     @Suppress("DEPRECATION")
     private fun handleShare(intent: Intent?) {
         intent ?: return
+        // Link de mapa (ex.: "Como chegar" no app do Mercado Livre): pega o ponto exato
+        if (intent.action == Intent.ACTION_VIEW && intent.data != null) {
+            vm.receiveLocationText(intent.dataString ?: "")
+            intent.action = null
+            return
+        }
+        if (intent.action == Intent.ACTION_SEND && intent.type == "text/plain") {
+            vm.receiveLocationText(intent.getStringExtra(Intent.EXTRA_TEXT) ?: "")
+            intent.action = null
+            return
+        }
         val uris: List<Uri> = when (intent.action) {
             Intent.ACTION_SEND -> listOfNotNull(
                 if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)

@@ -154,7 +154,7 @@ class Geocoder(
     private suspend fun mapbox(stop: Stop, cepInfo: CepInfo?, near: LatLon?): Pair<LatLon, GeoPrecision>? {
         val digits = stop.cep.filter(Char::isDigit)
         val cepFmt = if (digits.length == 8) "${digits.take(5)}-${digits.drop(5)}" else ""
-        val houseNumber = stop.number.takeWhile { it.isDigit() }.ifBlank { stop.number }
+        val houseNumber = stop.number.takeWhile { it.isDigit() }
         val common = buildString {
             append("&country=br&language=pt&limit=1&types=address,street")
             append("&access_token=").append(enc(mapboxToken))
@@ -200,7 +200,8 @@ class Geocoder(
             ?: props.optString("name")
         val streetOk = streetMatches(resultStreet, stop.street)
         if (!streetOk && type == "street") return null
-        val prec = if (type == "address" && confidence != "low" && streetOk) GeoPrecision.EXACT else GeoPrecision.APPROX
+        val hasNumber = stop.number.any(Char::isDigit)
+        val prec = if (type == "address" && confidence != "low" && streetOk && hasNumber) GeoPrecision.EXACT else GeoPrecision.APPROX
         return LatLon(coords.getDouble(1), coords.getDouble(0)) to prec
     }
 

@@ -362,6 +362,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun navigateTo(stop: Stop) {
+        arrivedStopId = null
         navStopId = stop.id
         navRoute = null
         navUpdate = null
@@ -405,20 +406,37 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (navRoute == null && navError == "Esperando o GPS…") requestRoute(stop, null)
             return
         }
-        val u = eng.update(LatLon(loc.latitude, loc.longitude), loc.accuracy, loc.speed)
-        navUpdate = u
-        u.speak?.let { voice.say(it) }
-        if (u.arrived && navUpdate?.arrived == true && previousArrived != stop.id) {
-            previousArrived = stop.id
+        val here = LatLon(loc.latitude, loc.longitude)
+        val u = eng.update(here, loc.accuracy, loc.speed)
+        val distToStop = if (stop.hasLocation)
+            io.github.brunodalla.rotalivre.geo.GeoMath.distance(here, LatLon(stop.lat!!, stop.lon!!)) else Double.MAX_VALUE
+
+        // Chegou (ou parou o carro perto e desceu a pé): fica esperando você tocar em "Entregue".
+        // Não recalcula nem fala enquanto você anda entregando por ali.
+        // "Parou perto": parado/a pé a menos de 120 m da parada por mais de 40 s (não confunde com sinal fechado curto)
+        if (loc.speed < 1.5f) { if (slowSince == 0L) slowSince = System.currentTimeMillis() } else slowSince = 0L
+        val parkedNear = distToStop < 120 && slowSince != 0L && System.currentTimeMillis() - slowSince > 40_000
+        if ((u.arrived || parkedNear) && arrivedStopId != stop.id) {
+            arrivedStopId = stop.id
             voice.say("Você chegou. Pacote ${stop.labels.joinToString(" e ")}.")
         }
-        if (u.offRoute && System.currentTimeMillis() - lastReroute > 8000) {
+        if (arrivedStopId == stop.id) {
+            navUpdate = u.copy(arrived = true, speak = null, offRoute = false)
+            return
+        }
+
+        navUpdate = u
+        u.speak?.let { voice.say(it) }
+        // Devagar perto da parada (procurando o número, a pé): não recalcula.
+        val slowNearStop = loc.speed < 3f && distToStop < 300
+        if (u.offRoute && !slowNearStop && System.currentTimeMillis() - lastReroute > 8000) {
             lastReroute = System.currentTimeMillis()
             voice.say("Recalculando.")
             requestRoute(stop, heading = if (loc.hasBearing() && loc.speed > 3) loc.bearing.toDouble() else null)
         }
     }
-    private var previousArrived: String? = null
+    private var arrivedStopId: String? = null
+    private var slowSince = 0L
 
     fun markDelivered(alsoDelivered: Set<String> = emptySet()) = finishCurrent(StopStatus.DELIVERED, alsoDelivered)
     fun skipCurrent() = finishCurrent(StopStatus.SKIPPED)
@@ -430,6 +448,58 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return route.stops.filter {
             it.id != stop.id && it.status == StopStatus.PENDING && it.hasLocation &&
                 io.github.brunodalla.rotalivre.geo.GeoMath.distance(p, LatLon(it.lat!!, it.lon!!)) <= meters
+        }
+    }
+
+    // ---------------- Ponto exato vindo de outro app ----------------
+
+    /** Ponto recebido de um link de mapa, esperando você dizer de qual parada é. */
+    var receivedPoint by mutableStateOf<LatLon?>(null)
+
+    fun receiveLocationText(text: String) {
+        val direct = io.github.brunodalla.rotalivre.geo.LocationLink.parse(text)
+        if (direct != null) { receivedPoint = direct; return }
+        val url = io.github.brunodalla.rotalivre.geo.LocationLink.firstUrl(text)
+        if (url != null && io.github.brunodalla.rotalivre.geo.LocationLink.isShortLink(url)) {
+            viewModelScope.launch {
+                busy = "Abrindo o link do mapa…"
+                val finalUrl = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val req = okhttp3.Request.Builder().url(url).header("User-Agent", io.github.brunodalla.rotalivre.geo.Http.USER_AGENT).build()
+                        io.github.brunodalla.rotalivre.geo.Http.client.newCall(req).execute().use { it.request.url.toString() + " " + (it.body?.string()?.take(4000) ?: "") }
+                    }.getOrNull()
+                }
+                busy = null
+                val p = finalUrl?.let { io.github.brunodalla.rotalivre.geo.LocationLink.parse(it) }
+                if (p != null) receivedPoint = p
+                else message = "Não achei uma coordenada nesse link."
+            }
+            return
+        }
+        message = "Não achei uma coordenada nesse link."
+    }
+
+    /** Paradas sugeridas para o ponto recebido: a que você está indo primeiro, depois as mais perto. */
+    fun candidatesFor(p: LatLon): List<Stop> {
+        val pending = route.stops.filter { it.status == StopStatus.PENDING }
+        val current = pending.firstOrNull { it.id == navStopId }
+        val rest = pending.filter { it.id != navStopId }.sortedBy {
+            if (it.hasLocation) io.github.brunodalla.rotalivre.geo.GeoMath.distance(p, LatLon(it.lat!!, it.lon!!)) else Double.MAX_VALUE
+        }
+        return listOfNotNull(current) + rest.take(6)
+    }
+
+    fun assignReceivedPoint(stopId: String) {
+        val p = receivedPoint ?: return
+        receivedPoint = null
+        val s = route.stops.firstOrNull { it.id == stopId } ?: return
+        val updated = s.copy(lat = p.lat, lon = p.lon, precision = GeoPrecision.MANUAL, source = "ponto do app de entregas")
+        updateStop(updated)
+        storage.learn(updated, p.lat, p.lon)
+        message = "Parada ${s.labelsText} agora está no ponto exato."
+        if (screen == Screen.NAV && navStopId == stopId) {
+            arrivedStopId = null
+            requestRoute(updated, heading = null)
         }
     }
 

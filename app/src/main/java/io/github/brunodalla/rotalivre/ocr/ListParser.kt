@@ -173,6 +173,10 @@ object ListParser {
     /** "Rua Moacir Moro - E 572" → ("Rua Moacir Moro - E", "572"). */
     fun splitStreetNumber(s: String): Pair<String, String> {
         val tokens = s.split(" ").filter { it.isNotBlank() }
+        // "Linha Colônia Bacia SN" / "S/N": sem número
+        if (tokens.size > 1 && tokens.last().replace("/", "").replace(".", "").equals("SN", ignoreCase = true)) {
+            return tokens.dropLast(1).joinToString(" ").trimEnd(',', ' ', '-') to "SN"
+        }
         val idx = tokens.indexOfLast { tok -> tok.first().isDigit() }
         if (idx <= 0) return s to ""
         val number = tokens.subList(idx, tokens.size).joinToString(" ")
